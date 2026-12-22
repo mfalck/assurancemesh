@@ -321,7 +321,7 @@ class AssuranceMesh:
                     if a is None:
                         dims[d] = {"conclusion": "NOT_ASSESSED"}
                         continue
-                    later = [t for t in tests if t.dimension == d and t.performed_on > a.assessed_on
+                    later = [t for t in tests if t.dimension == d and self._after(t, a)
                              and (implementation_id is None or t.implementation_id in (None, implementation_id))]
                     dims[d] = {"conclusion": a.conclusion, "assessment_id": a.id, "assessed_on": a.assessed_on,
                                "assessed_by": a.assessed_by, "statement": a.statement,
@@ -356,6 +356,14 @@ class AssuranceMesh:
                           "last": max((t.performed_on for t in performed), default=None)},
                 "open_findings": {sev: sum(1 for f in open_findings if f.severity == sev) for sev in models.SEVERITY},
                 "as_of": on, "changed_at": audit_sql.aware(changed)}
+
+    @staticmethod
+    def _after(t: ControlTest, a: Assessment) -> bool:
+        """Whether the assessment was made without the test: performed later, or the same day and recorded later."""
+        if t.performed_on != a.assessed_on:
+            return t.performed_on > a.assessed_on
+        recorded, assessed = (audit_sql.aware(x.created_at) or x.created_at for x in (t, a))
+        return t.id not in (a.test_ids or []) and recorded >= assessed
 
     def statuses(self, changed_since: Optional[dt.datetime] = None) -> List[Dict[str, Any]]:
         out = [self.status(c.id) for c in self.controls()]

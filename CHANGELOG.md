@@ -6,6 +6,11 @@
 
 - CoreMesh is installed by address and checksum, not by its name, which anyone could take on PyPI.
 
+### Fixed
+
+- A test that failed the same day as the assessment, and was recorded after it, is counted as failed since. Only tests
+  from the day after were, so ContractMesh was not told.
+
 ### Added
 
 - Controls with versions and version-aware framework references; implementations for a service, system or

@@ -76,6 +76,24 @@ def test_a_failed_test_changes_no_conclusion_but_shows_beside_it(am, control):
     assert [x["key"] for x in am.overview()["failed_tests_since_assessment"]] == ["CTL-BACKUP-01"]
 
 
+def test_a_test_that_fails_later_the_same_day_counts(am, control):
+    am.assess(control.key, "IMPLEMENTATION", "EFFECTIVE", "In place.", "Lead")
+    am.record_test(control.key, "INSPECTION", "FAILED", "Lead")                 # before the assessment, and not in it
+    known = am.record_test(control.key, "INSPECTION", "FAILED", "Lead")
+    am.assess(control.key, "OPERATING_EFFECTIVENESS", "PARTIALLY_EFFECTIVE", "One failed.", "Lead",
+              test_ids=[known.id])
+
+    def failed():
+        return am.status(control.key)["dimensions"]["OPERATING_EFFECTIVENESS"]["failed_tests_since"]
+    assert failed() == 0
+    am.record_test(control.key, "INSPECTION", "PASSED", "Lead")
+    assert failed() == 0
+    am.record_test(control.key, "INSPECTION", "FAILED", "Lead")
+    assert failed() == 1
+    am.record_test(control.key, "INSPECTION", "FAILED", "Lead", performed_on="2020-01-01")   # an old one, recorded now
+    assert failed() == 1
+
+
 def test_test_counts_are_consistent(am, control):
     with pytest.raises(ValidationError, match="more exceptions"):
         am.record_test(control.key, "INSPECTION", "FAILED", "Lead", sample_size=2, exceptions=3)
