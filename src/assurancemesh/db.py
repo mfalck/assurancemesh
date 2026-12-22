@@ -3,6 +3,7 @@
 from typing import Any
 
 from coremesh import sql as audit_sql
+from sqlalchemy import inspect, text
 from sqlalchemy.orm import Session
 
 from . import models
@@ -22,6 +23,23 @@ audit_sql.keep_history(AuditedSession, {
 }, never_deleted=(models.ControlVersion, models.ControlTest, models.Assessment))
 
 
+def prepare(engine: Any) -> None:
+    """Adds what a database from an earlier version lacks: tables, and columns that may be empty."""
+    models.Base.metadata.create_all(engine)
+    found = inspect(engine)
+    with engine.begin() as c:
+        for table in models.Base.metadata.sorted_tables:
+            have = {column["name"] for column in found.get_columns(table.name)}
+            for column in table.columns:
+                if column.name not in have:
+                    if not column.nullable:
+                        raise RuntimeError(f"{table.name}.{column.name} cannot be added to an existing database.")
+                    kind = column.type.compile(engine.dialect)
+                    c.execute(text(f'ALTER TABLE {table.name} ADD COLUMN "{column.name}" {kind}'))
+
+
 def open_database(url: str) -> Any:
-    """Opens (and creates) the database at `url`, e.g. sqlite:///assurancemesh.db."""
-    return audit_sql.open_database(url, models.Base.metadata, AuditedSession)
+    """Opens (and creates or brings up to date) the database at `url`, e.g. sqlite:///assurancemesh.db."""
+    sessions = audit_sql.open_database(url, models.Base.metadata, AuditedSession)
+    prepare(sessions.kw["bind"])
+    return sessions

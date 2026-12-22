@@ -19,7 +19,8 @@ from coremesh.values import date_of, one_of, ref
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from . import models
+from . import backup as backups
+from . import db, models
 from .models import Assessment, AssuranceReport, Control, ControlTest, ControlVersion, Evidence, Finding, Implementation
 
 T = TypeVar("T", bound=models.Base)
@@ -190,7 +191,8 @@ class AssuranceMesh:
 
     # -- implementations ------------------------------------------------------------------------------------
 
-    IMPLEMENTATION_FIELDS = ("scope", "service", "supplier", "description", "owner", "state", "implemented_on")
+    IMPLEMENTATION_FIELDS = ("scope", "service", "supplier", "environment", "function", "description", "owner",
+                             "operator", "assessor", "state", "implemented_on")
 
     def add_implementation(self, control: str, scope: str, **fields: Any) -> Implementation:
         with self.write() as s:
@@ -301,36 +303,51 @@ class AssuranceMesh:
     # -- status: what ContractMesh and RiskMesh read ---------------------------------------------------------
 
     def status(self, control: str, on: Optional[dt.date] = None) -> Dict[str, Any]:
-        """The latest conclusion in each dimension, and what happened since: tests and open findings."""
+        """The latest conclusion in each dimension, and what happened since: tests and open findings. A
+        conclusion on one implementation names it; `implementations` has each one's own."""
         on = on or today()
         with self.read() as s:
             c = self._control(s, control)
             version = self._current_version(s, c.id)
             tests = list(s.scalars(select(ControlTest).where(ControlTest.control_id == c.id)))
             findings = list(s.scalars(select(Finding).where(Finding.control_id == c.id)))
-            dims: Dict[str, Dict[str, Any]] = {}
-            for d in models.DIMENSIONS:
-                a = self._latest(s, c.id, d)
-                if a is None:
-                    dims[d] = {"conclusion": "NOT_ASSESSED"}
-                    continue
-                later = [t for t in tests if t.dimension == d and t.performed_on > a.assessed_on]
-                dims[d] = {"conclusion": a.conclusion, "assessment_id": a.id, "assessed_on": a.assessed_on,
-                           "assessed_by": a.assessed_by, "statement": a.statement,
-                           "on_current_version": a.control_version_id == version.id,
-                           "overdue_review": bool(a.review_by and a.review_by < on),
-                           "failed_tests_since": sum(1 for t in later if t.result == "FAILED")}
+            implementations = list(s.scalars(select(Implementation).where(Implementation.control_id == c.id)
+                                             .order_by(Implementation.scope)))
+
+            def dimensions(implementation_id: Optional[str] = None) -> Dict[str, Dict[str, Any]]:
+                dims: Dict[str, Dict[str, Any]] = {}
+                for d in models.DIMENSIONS:
+                    a = self._latest(s, c.id, d, implementation_id)
+                    if a is None:
+                        dims[d] = {"conclusion": "NOT_ASSESSED"}
+                        continue
+                    later = [t for t in tests if t.dimension == d and t.performed_on > a.assessed_on
+                             and (implementation_id is None or t.implementation_id in (None, implementation_id))]
+                    dims[d] = {"conclusion": a.conclusion, "assessment_id": a.id, "assessed_on": a.assessed_on,
+                               "assessed_by": a.assessed_by, "statement": a.statement,
+                               "implementation_id": a.implementation_id,
+                               "on_current_version": a.control_version_id == version.id,
+                               "overdue_review": bool(a.review_by and a.review_by < on),
+                               "failed_tests_since": sum(1 for t in later if t.result == "FAILED")}
+                return dims
+            dims = dimensions()
             performed = [t for t in tests if t.result != "NOT_PERFORMED"]
             items = sum(t.sample_size or 0 for t in performed)
             exceptions = sum(t.exceptions or 0 for t in performed if t.sample_size)
             open_findings = [f for f in findings if f.state not in ("CLOSED", "VERIFIED")]
             changed = max([c.updated_at, version.created_at, *[t.created_at for t in tests],
-                           *[f.updated_at for f in findings],
+                           *[f.updated_at for f in findings], *[i.updated_at for i in implementations],
                            *[a.created_at for a in s.scalars(select(Assessment).where(Assessment.control_id == c.id))]],
                           key=lambda x: audit_sql.aware(x) or audit_sql.now())
             return {
                 "control": {"app": "assurancemesh", "type": "control", "id": c.id, "label": f"{c.key} {c.title}"},
                 "key": c.key, "state": c.state, "version": version.number, "dimensions": dims,
+                "implementations": [{
+                    "id": i.id, "scope": i.scope, "state": i.state, "environment": i.environment,
+                    "dimensions": dimensions(i.id),
+                    # a finding on the control as a whole concerns every implementation of it
+                    "open_findings": sum(1 for f in open_findings if f.implementation_id in (None, i.id))}
+                    for i in implementations],
                 "tests": {"performed": len(performed), "failed": sum(1 for t in performed if t.result == "FAILED"),
                           "with_exceptions": sum(1 for t in performed if t.result == "PASSED_WITH_EXCEPTIONS"),
                           "items_tested": items, "exceptions": exceptions,
@@ -490,6 +507,12 @@ class AssuranceMesh:
                 e.limitations = limitations
             return e
 
+    def evidence(self, control: Optional[str] = None) -> List[Evidence]:
+        with self.read() as s:
+            c = self._control(s, control) if control else None
+            return [e for e in s.scalars(select(Evidence).order_by(Evidence.title))
+                    if c is None or c.id in (e.control_ids or [])]
+
     @staticmethod
     def evidence_state(e: Evidence, on: Optional[dt.date] = None) -> str:
         return "EXPIRED" if e.expires and e.expires < (on or today()) else e.state
@@ -516,6 +539,8 @@ class AssuranceMesh:
                                       and x["state"] == "ACTIVE"],
             "ineffective": [brief(x) for x in statuses
                             if any(v["conclusion"] == "INEFFECTIVE" for v in x["dimensions"].values())],
+            "insufficient_evidence": [brief(x) for x in statuses if any(
+                v["conclusion"] == "INSUFFICIENT_EVIDENCE" for v in x["dimensions"].values())],
             "failed_tests_since_assessment": [brief(x) for x in statuses
                                               if any(v.get("failed_tests_since") for v in x["dimensions"].values())],
             "assessed_on_an_older_version": [brief(x) for x in statuses if any(
@@ -534,6 +559,25 @@ class AssuranceMesh:
             "evidence_expired": [{"id": e.id, "title": e.title} for e in evidence
                                  if self.evidence_state(e, on) == "EXPIRED"],
         }
+
+    # -- backup and restore -----------------------------------------------------------------------------------
+
+    def backup(self, target: str) -> Dict[str, Any]:
+        self.need("admin")
+        out = backups.backup(self.sessions, target)
+        self.record_event("BACKUP", "database", None, {"audit_entries": out["audit_entries"]})
+        return out
+
+    def restore(self, source: str, replace: bool = False) -> Dict[str, Any]:
+        """Every API token is revoked: one revoked after the backup was made would otherwise be valid again."""
+        self.need("admin")
+        out = backups.restore(self.sessions, source, db.prepare, replace)
+        self.record_event("RESTORE", "database", None, {"audit_entries": out["audit_entries"]})
+        with self.write("Restored from a backup") as s:
+            valid = list(s.scalars(select(models.ApiToken).where(models.ApiToken.revoked.is_(False))))
+            for t in valid:
+                t.revoked = True
+        return {**out, "tokens_revoked": len(valid)}
 
     # -- tokens and the audit log ---------------------------------------------------------------------------
 

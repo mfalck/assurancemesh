@@ -48,7 +48,8 @@ CONTROL_STATES = ("ACTIVE", "RETIRED")
 FREQUENCIES = ("CONTINUOUS", "DAILY", "WEEKLY", "MONTHLY", "QUARTERLY", "YEARLY", "AD_HOC")
 IMPLEMENTATION_STATES = ("PLANNED", "IN_PROGRESS", "IMPLEMENTED", "RETIRED")
 DIMENSIONS = ("DESIGN", "IMPLEMENTATION", "OPERATING_EFFECTIVENESS")
-CONCLUSIONS = ("NOT_ASSESSED", "EFFECTIVE", "PARTIALLY_EFFECTIVE", "INEFFECTIVE", "NOT_APPLICABLE")
+CONCLUSIONS = ("NOT_ASSESSED", "EFFECTIVE", "PARTIALLY_EFFECTIVE", "INEFFECTIVE", "INSUFFICIENT_EVIDENCE",
+               "NOT_APPLICABLE")
 TEST_METHODS = ("INQUIRY", "OBSERVATION", "INSPECTION", "REPERFORMANCE", "AUTOMATED")
 TEST_RESULTS = ("PASSED", "PASSED_WITH_EXCEPTIONS", "FAILED", "NOT_PERFORMED")
 SEVERITY = ("LOW", "MEDIUM", "HIGH", "CRITICAL")
@@ -92,14 +93,19 @@ class ControlVersion(Audited, Base):
 
 
 class Implementation(Audited, Base):
-    """How and where a control is put in place: for a service, system or supplier."""
+    """How and where a control is put in place: for a service, system, environment, supplier or function.
+    Who answers for the control (owner), runs it (operator) and assesses it (assessor) may be three people."""
     __tablename__ = "implementations"
     control_id: Mapped[str] = mapped_column(ForeignKey("controls.id"))
     scope: Mapped[str] = mapped_column(String(300))                    # e.g. "Customer data platform"
     service: Mapped[Optional[Dict[str, Any]]] = mapped_column(JSON)   # Ref to a ContractMesh service
     supplier: Mapped[Optional[Dict[str, Any]]] = mapped_column(JSON)  # Ref to a ContractMesh supplier
     description: Mapped[Optional[str]] = mapped_column(Text)
+    environment: Mapped[Optional[str]] = mapped_column(String(100))    # e.g. "Production"
+    function: Mapped[Optional[str]] = mapped_column(String(200))       # the organisational function, as text
     owner: Mapped[Optional[str]] = mapped_column(String(200))
+    operator: Mapped[Optional[str]] = mapped_column(String(200))       # who performs it
+    assessor: Mapped[Optional[str]] = mapped_column(String(200))       # who is to assess it
     state: Mapped[str] = mapped_column(String(20), default="PLANNED")
     implemented_on: Mapped[Optional[dt.date]] = mapped_column(Date)
 
@@ -213,3 +219,4 @@ class ApiToken(Audited, Base):
 
 
 SECRET_FIELDS = ("token_hash",)
+OWN_TABLES = {"controls", "implementations", "api_tokens", "audit_log"}    # what tells a backup as ours
