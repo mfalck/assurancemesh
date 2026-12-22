@@ -68,6 +68,10 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("overview").add_argument("--days", type=int, default=30)
     sub.add_parser("export").add_argument("--out")
     sub.add_parser("verify-audit")
+    sub.add_parser("backup", help="a checked copy of the database (SQLite)").add_argument("file")
+    rs = sub.add_parser("restore", help="put a backup in place of the database; revokes the API tokens")
+    rs.add_argument("file")
+    rs.add_argument("--replace", action="store_true", help="also when there is data (which is kept beside it)")
     imp = sub.add_parser("import-riskmesh", help="move controls, tests, findings and reports from a RiskMesh export")
     imp.add_argument("file", help="from `riskmesh export` or GET /api/export")
     imp.add_argument("--apply", action="store_true", help="write (without: only say what would happen)")
@@ -143,6 +147,12 @@ def _run(args: argparse.Namespace) -> int:
             print("Nothing written. Try it on a copy of the database, then run again with --apply.", file=sys.stderr)
             return 0
         _print(import_riskmesh.apply(am, data))
+        return 0
+    if args.command == "backup":
+        _print(am.backup(args.file))
+        return 0
+    if args.command == "restore":
+        _print(am.restore(args.file, args.replace))
         return 0
     if args.command == "verify-audit":
         result = am.verify_audit()

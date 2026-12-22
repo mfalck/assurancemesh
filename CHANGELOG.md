@@ -13,3 +13,6 @@
   their review; evidence references.
 - A status per control for ContractMesh and RiskMesh, an overview, a CSV export, an API with tokens and
   roles, a command line, and a hash-chained audit log (CoreMesh).
+- The conclusion `INSUFFICIENT_EVIDENCE`; an implementation's environment, function, operator and assessor.
+- The status of each implementation beside the control's, and which implementation a conclusion is about.
+- Backup and restore of a SQLite database. A database from an earlier version gets the new columns when it is opened.

@@ -193,6 +193,11 @@ def create_app(am: AssuranceMesh, *, open_without_token: bool = False, allowed_h
         b = dict(body)
         return as_dict(am.review_report(report_id, _pop(b, "conclusion"), _pop(b, "reviewed_by"), **b))
 
+    @v1.get("/evidence")
+    @needs("viewer")
+    def list_evidence(control: Optional[str] = None) -> Any:
+        return as_dict(am.evidence(control))
+
     @v1.post("/evidence", status_code=201)
     @needs("editor")
     def register_evidence(body: Dict[str, Any] = Body(...)) -> Any:

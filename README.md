@@ -49,12 +49,24 @@ The database is `assurancemesh.db` here (`ASSURANCEMESH_DB` for another, or Post
 The exception rate is the exceptions over the items tested, and is `null` when no items were counted:
 RiskMesh decides what it means for a risk.
 
+## Backup and restore
+
+```powershell
+py -m assurancemesh.cli backup D:\backup\assurancemesh-2026-12-22.db
+py -m assurancemesh.cli restore D:\backup\assurancemesh-2026-12-22.db --replace
+```
+
+A backup can be made while the program runs. It is checked, and never replaces a file. A restore checks it again, keeps
+the database that was there beside the new one, and revokes every API token: one revoked since the backup would otherwise
+be valid again. Backups are not encrypted. For PostgreSQL, use `pg_dump` and `pg_restore`.
+
 ## Security
 
 As ContractMesh: a hash-chained audit log of every change and every refused request (`verify-audit`),
 API tokens kept as hashes and with an expiry, roles on every route (deny by default), CoreMesh's HTTP
 guards and correlation ids, and CSV exports that a spreadsheet does not run as formulas. See
-[SECURITY.md](SECURITY.md).
+[SECURITY.md](SECURITY.md). ContractMesh's
+[security assessment](https://github.com/mfalck/contractmesh/blob/main/docs/security.md) covers both programs.
 
 ## Moving from RiskMesh
 
