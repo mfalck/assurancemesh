@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Security
+
+- CoreMesh is installed by address and checksum, not by its name, which anyone could take on PyPI.
+
 ### Added
 
 - Controls with versions and version-aware framework references; implementations for a service, system or
