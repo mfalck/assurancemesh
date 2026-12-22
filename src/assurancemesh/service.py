@@ -118,12 +118,16 @@ class AssuranceMesh:
     def create_control(self, key: str, title: str, description: str, objective: Optional[str] = None,
                        **fields: Any) -> Control:
         with self.write() as s:
-            c = Control(key=key.strip(), title=title.strip())
-            self._apply(c, fields, self.CONTROL_FIELDS)
-            self._check_control(c)
-            self._new(s, c)
-            self._version(s, c, 1, description, objective, None)
-            return c
+            return self._add_control(s, key, title, description, objective, fields)
+
+    def _add_control(self, s: Session, key: str, title: str, description: str, objective: Optional[str],
+                     fields: Dict[str, Any]) -> Control:
+        c = Control(key=key.strip(), title=title.strip())
+        self._apply(c, fields, self.CONTROL_FIELDS)
+        self._check_control(c)
+        self._new(s, c)
+        self._version(s, c, 1, description, objective, None)
+        return c
 
     def update_control(self, control: str, reason: Optional[str] = None, **fields: Any) -> Control:
         with self.write(reason) as s:

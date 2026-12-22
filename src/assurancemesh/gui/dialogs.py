@@ -5,6 +5,7 @@ from typing import Any, Dict, Iterable, List, Optional
 
 from PySide6.QtWidgets import QCheckBox, QComboBox, QLineEdit, QWidget
 
+from .. import import_controls as imp
 from ..service import AssuranceMesh
 from .i18n import tr
 from .widgets import (
@@ -448,3 +449,43 @@ class EvidenceReviewForm(Form):
             raise ValueError(tr("Choose the conclusion."))
         return self.am.review_evidence(self.evidence.id, self.state.currentData(), words_of(self.by) or "",
                                        words_of(self.limits) or "")
+
+
+FIELD_NAMES = {
+    "key": "Number", "title": "Title", "description": "What it does", "objective": "Objective", "kind": "Kind",
+    "frequency": "How often", "automated": "Automated", "owner": "Owner", "references": "References",
+    "framework_refs": "References", "notes": "Notes"}
+
+
+class ColumnsForm(Form):
+    """Which sheet and columns are read, when they are not recognised or not the right ones."""
+
+    def __init__(self, parent: Optional[QWidget], sheets: Dict[str, List[str]], sheet: Optional[str],
+                 columns: Dict[str, str]):
+        super().__init__(parent, tr("Choose columns"), tr("The number and what the control does are needed."))
+        self.save_button.setText(tr("Use"))
+        self.sheets = sheets
+        self.sheet = QComboBox()
+        self.sheet.addItems(list(sheets))
+        self.sheet.setCurrentText(sheet or "")
+        self.form.addRow(tr("Sheet"), self.sheet)
+        self.columns = {f: self.pick(tr(FIELD_NAMES[f]), {}) for f in imp.FIELDS}
+        self._headers(columns)
+        self.sheet.currentTextChanged.connect(lambda _: self._headers({}))
+
+    def _headers(self, chosen: Dict[str, str]) -> None:
+        for f, box in self.columns.items():
+            box.clear()
+            box.addItem(tr("Not read"), "")
+            for h in self.sheets[self.sheet.currentText()]:
+                box.addItem(h, h)
+            box.setCurrentIndex(max(0, box.findData(chosen.get(f, ""))))
+
+    def save(self) -> Any:
+        columns = {f: box.currentData() for f, box in self.columns.items()}
+        if not columns["key"] or not columns["description"]:
+            raise ValueError(tr("Choose the columns with the number and what the control does."))
+        chosen = [h for h in columns.values() if h]
+        if len(set(chosen)) < len(chosen):
+            raise ValueError(tr("A column is chosen twice."))
+        return self.sheet.currentText(), columns

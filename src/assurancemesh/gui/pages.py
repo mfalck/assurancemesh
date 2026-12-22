@@ -2,15 +2,30 @@
 
 import datetime as dt
 import html
+from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
+from coremesh.files import read_at_most
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QKeySequence, QShortcut
-from PySide6.QtWidgets import QComboBox, QDialog, QHBoxLayout, QLineEdit, QSplitter, QTextBrowser, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QComboBox,
+    QDialog,
+    QFileDialog,
+    QFormLayout,
+    QHBoxLayout,
+    QLineEdit,
+    QSplitter,
+    QTextBrowser,
+    QVBoxLayout,
+    QWidget,
+)
 
+from .. import import_controls as imp
 from ..service import AssuranceMesh
 from . import dialogs
-from .i18n import tr
+from .i18n import tr, tr_message
 from .widgets import (
     ACCEPTANCE,
     COLOUR,
@@ -37,6 +52,7 @@ from .widgets import (
     label,
     listing,
     natural,
+    words_of,
 )
 
 DONE = ("VERIFIED", "CLOSED")                 # a finding that is no longer open
@@ -576,6 +592,197 @@ class AttentionPage(Page):
             self.open_item.emit(entry[2], key)
 
 
+# -- from a workbook ----------------------------------------------------------------------------------------------
+
+ACTIONS = {"create": "New", "change": "Changed", "same": "As before", "skip": "Skipped", "error": "Cannot be used"}
+
+
+class ImportPage(Page):
+    def __init__(self, am: AssuranceMesh):
+        super().__init__(am, tr("From Excel"), tr(
+            "Reads controls from a workbook. You see what every row becomes before anything is stored."))
+        self.content: Optional[bytes] = None
+        self.filename = ""
+        self.sheet: Optional[imp.Sheet] = None
+        self.items: List[imp.Item] = []
+        self.file = label(tr("No file chosen"), "muted")
+        self.pick = button(tr("Choose file…"), self.choose_file, primary=True)
+        self.columns = button(tr("Choose columns…"), self.choose_columns)
+        bar = QHBoxLayout()
+        for w in (self.pick, self.columns):
+            bar.addWidget(w)
+        bar.addWidget(self.file, 1)
+        self.body.addLayout(bar)
+        form = QFormLayout()
+        self.framework = QLineEdit()
+        self.framework.setPlaceholderText(tr("e.g. ISO/IEC 27001:2022, when the references do not say it themselves"))
+        form.addRow(tr("Framework"), self.framework)
+        self.body.addLayout(form)
+        self.read_from = label("", "muted")
+        self.body.addWidget(self.read_from)
+        self.table = Table([tr("Row"), tr("What happens"), tr("Number"), tr("Title"), tr("Look at")], stretch=3)
+        self.detail = QTextBrowser()
+        self.detail.setOpenLinks(False)
+        split = QSplitter(Qt.Orientation.Vertical)
+        split.setChildrenCollapsible(False)
+        split.addWidget(self.table)
+        split.addWidget(self.detail)
+        split.setSizes([420, 150])
+        self.body.addWidget(split, 1)
+        self.update_changed = QCheckBox()
+        self.skip_errors = QCheckBox()
+        self.reason = QLineEdit()
+        self.reason.setPlaceholderText(tr("Why they change, e.g. New control catalogue, version 1.3"))
+        self.summary = label()
+        self.store_button = button(tr("Store"), self.store, primary=True)
+        line = QHBoxLayout()
+        line.addWidget(self.update_changed)
+        line.addWidget(self.reason, 1)
+        self.body.addLayout(line)
+        self.body.addWidget(self.skip_errors)
+        end = QHBoxLayout()
+        end.addWidget(self.summary, 1)
+        end.addWidget(self.store_button)
+        self.body.addLayout(end)
+        self.framework.editingFinished.connect(self.preview)
+        self.table.itemSelectionChanged.connect(self.show_detail)
+        self.update_changed.toggled.connect(self.show_choices)
+        self.skip_errors.toggled.connect(self.show_choices)
+        self.reason.textChanged.connect(self.show_choices)
+
+    def forget(self) -> None:
+        self.content, self.sheet, self.items = None, None, []
+        self.file.setText(tr("No file chosen"))
+        self.reason.clear()
+
+    def refresh(self) -> None:
+        self.preview()
+
+    def choose_file(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(self, tr("Choose file…"), "", tr("Excel workbooks") + " (*.xlsx *.xlsm)")
+        if path:
+            self.open_file(path)
+
+    def open_file(self, path: str) -> None:
+        ok, content = guarded(self, lambda: read_at_most(path, imp.MAX_BYTES, "The workbook"))
+        if not ok:
+            return
+        self.forget()
+        self.content, self.filename = content, path
+        self.file.setText(Path(path).name)
+        self.read_sheet()
+
+    def read_sheet(self, sheet: Optional[str] = None, columns: Optional[Dict[str, str]] = None) -> None:
+        content = self.content
+        if content is None:
+            return
+        ok, found = guarded(self, lambda: imp.read(content, self.filename, sheet, columns))
+        self.sheet = found if ok else None
+        self.update_changed.setChecked(False)
+        self.skip_errors.setChecked(False)
+        self.preview()
+
+    def choose_columns(self) -> None:
+        content = self.content
+        if content is None:
+            return
+        ok, sheets = guarded(self, lambda: imp.headers(content))
+        if ok:
+            form = dialogs.ColumnsForm(self, sheets, self.sheet.name if self.sheet else None,
+                                       self.sheet.columns if self.sheet else {})
+            if form.exec():
+                self.read_sheet(*form.result_value)
+
+    def options(self) -> Dict[str, Any]:
+        return {"framework": words_of(self.framework)}
+
+    def preview(self, *_: Any) -> None:
+        sheet, self.items = self.sheet, []
+        if sheet is not None:
+            ok, items = guarded(self, lambda: imp.plan(self.am, sheet, **self.options()))
+            self.items = items if ok else []
+        self.columns.setEnabled(self.content is not None)
+        self.read_from.setText("")
+        if sheet is not None:
+            text = tr("Sheet {sheet}, headers in row {row}. Read: {columns}.", sheet=sheet.name, row=sheet.header_row,
+                      columns=", ".join(f"{tr(dialogs.FIELD_NAMES[f])} ({h})" for f, h in sheet.columns.items()))
+            if sheet.unused:
+                text += " " + tr("Not read: {columns}.", columns=", ".join(sheet.unused))
+            self.read_from.setText(text)
+        colour = {"error": "bad", "change": "warn", "create": "good", "skip": "quiet", "same": "quiet"}
+        self.table.fill([[i.row, tr(ACTIONS[i.action]), i.key, i.title, "; ".join(self.remarks(i))]
+                         for i in self.items], [i.row for i in self.items],
+                        {(n, 1): colour[i.action] for n, i in enumerate(self.items)})
+        self.show_detail()
+        self.show_choices()
+
+    @staticmethod
+    def remarks(i: imp.Item) -> List[str]:
+        changes = [tr("changes: {fields}", fields=", ".join(tr(dialogs.FIELD_NAMES[f]) for f in i.changes))
+                   ] if i.changes else []
+        return [*(tr_message(x) for x in (*i.problems, *i.warnings)), *changes]
+
+    def show_detail(self) -> None:
+        item = next((i for i in self.items if i.row == self.table.key()), None)
+        if item is None:
+            self.detail.setHtml(noted(tr("Choose a row to see all of it.")) if self.items else "")
+            return
+        out = [noted(tr_message(x), "#b45309") for x in (*item.problems, *item.warnings)]
+        for f, (old, new) in item.changes.items():
+            out += [heading(tr(dialogs.FIELD_NAMES[f])), noted(tr("Before: {value}", value=self.shown(f, old))),
+                    wording(tr("Now: {value}", value=self.shown(f, new)))]
+        if not item.changes and item.fields.get("description"):
+            refs = dialogs.reference_text(item.fields.get("framework_refs")).splitlines()
+            out += [heading(tr("What it does")), wording(item.fields["description"]),
+                    listing([(tr("References"), ", ".join(refs))])]
+        self.detail.setHtml("".join(out))
+
+    @staticmethod
+    def shown(f: str, value: Any) -> str:
+        if value is None:
+            return tr("nothing")
+        if f == "framework_refs":
+            return ", ".join(dialogs.reference_text(value).splitlines()) or tr("nothing")
+        if f == "automated":
+            return tr("Yes") if value else tr("No")
+        names = {"kind": KIND, "frequency": FREQUENCY}.get(f)
+        return tr(names[value]) if names else str(value)
+
+    def counts(self) -> Dict[str, int]:
+        return {a: sum(1 for i in self.items if i.action == a) for a in ACTIONS}
+
+    def show_choices(self, *_: Any) -> None:
+        n = self.counts()
+        self.update_changed.setVisible(n["change"] > 0)
+        self.update_changed.setText(tr("Also store the {n} changed", n=n["change"]))
+        self.reason.setVisible(n["change"] > 0 and self.update_changed.isChecked())
+        self.skip_errors.setVisible(n["error"] > 0)
+        self.skip_errors.setText(tr("Leave out the {n} rows that cannot be used", n=n["error"]))
+        update = n["change"] > 0 and self.update_changed.isChecked()
+        self.summary.setText(tr("{create} new, {change} changed, {same} as before, {skip} without a description, "
+                                "{error} that cannot be used", **n) if self.items else "")
+        self.store_button.setEnabled(bool((n["create"] or update) and (not n["error"] or self.skip_errors.isChecked())
+                                          and (not update or words_of(self.reason))))
+
+    def store(self) -> None:
+        sheet = self.sheet
+        if sheet is None:
+            return
+        update = self.update_changed.isVisibleTo(self) and self.update_changed.isChecked()
+        skip = self.skip_errors.isVisibleTo(self) and self.skip_errors.isChecked()
+        ok, result = guarded(self, lambda: imp.apply(self.am, sheet, update=update,
+                                                     reason=words_of(self.reason) if update else None,
+                                                     skip_errors=skip, **self.options()))
+        if ok:
+            self.update_changed.setChecked(False)
+            self.skip_errors.setChecked(False)
+            self.changed.emit()
+            self.preview()
+            self.summary.setText(tr("Stored: {created} new, {changed} changed, {new_versions} with a new description. "
+                                    "{left_out} rows were left out.", **result))
+
+
 PAGES: Tuple[Tuple[str, str, Callable[[AssuranceMesh], Page]], ...] = (
     ("control", "Controls", ControlsPage), ("attention", "Needs attention", AttentionPage),
-    ("finding", "Findings", FindingsPage), ("report", "Reports", ReportsPage), ("evidence", "Evidence", EvidencePage))
+    ("finding", "Findings", FindingsPage), ("report", "Reports", ReportsPage), ("evidence", "Evidence", EvidencePage),
+    ("import", "From Excel", ImportPage))

@@ -15,6 +15,8 @@
 
 - A desktop program (`assurancemesh gui`, the `gui` extra) in Danish and English: controls with their history, tests and
   conclusions, what needs attention, findings, assurance reports and evidence.
+- Controls from an Excel workbook (`assurancemesh control import`, and in the desktop program): first what each row would
+  become, then all or none. Nothing is concluded from the workbook.
 - Controls with versions and version-aware framework references; implementations for a service, system or
   supplier (references to ContractMesh).
 - Tests with method, period, population, sample and exceptions; assessments of design, implementation and

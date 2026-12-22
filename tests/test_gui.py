@@ -13,12 +13,13 @@ QtWidgets = pytest.importorskip("PySide6.QtWidgets", exc_type=ImportError)
 
 from PySide6.QtCore import Qt  # noqa: E402
 from test_assurance import SERVICE, am, control  # noqa: E402, F401
+from test_import_controls import BACKUP, book  # noqa: E402
 
-from assurancemesh import cli, models, service  # noqa: E402
+from assurancemesh import cli, import_controls, models, service  # noqa: E402
 from assurancemesh.gui import dialogs, i18n, pages, widgets  # noqa: E402
 from assurancemesh.gui.app import MainWindow  # noqa: E402
 
-CONTROLS, ATTENTION, FINDINGS, REPORTS, EVIDENCE = range(5)
+CONTROLS, ATTENTION, FINDINGS, REPORTS, EVIDENCE, IMPORT = range(6)
 OE = "OPERATING_EFFECTIVENESS"
 
 
@@ -95,19 +96,24 @@ def test_every_text_in_the_code_has_a_danish_one_with_the_same_values():
                 used.add(n.args[0].value)
     for name in NAMES:
         used |= set(getattr(widgets, name).values())
+    used |= set(pages.ACTIONS.values()) | set(dialogs.FIELD_NAMES.values())
     used |= {x[1] for x in pages.PAGES} | {x[1] for x in pages.ATTENTION}
     assert sorted(used - set(danish)) == []
 
     def values(text):
         return sorted(f for _, f, _, _ in string.Formatter().parse(text) if f is not None)
     for english, text in danish.items():
-        assert values(english) == values(text) or english.startswith("A {} with"), english
+        if "{}" in english:
+            assert english.count("{}") == text.count("{}") + text.count("{!}") or english.startswith("A {} with")
+        else:
+            assert values(english) == values(text), english
 
 
 def test_every_refusal_of_the_service_has_a_danish_text(said):
     i18n.set_language("da")
     messages = []
-    for n in ast.walk(ast.parse(Path(service.__file__).read_text(encoding="utf-8"))):
+    trees = [ast.parse(Path(m.__file__).read_text(encoding="utf-8")) for m in (service, import_controls)]
+    for n in (n for tree in trees for n in ast.walk(tree)):
         if isinstance(n, ast.Raise) and isinstance(n.exc, ast.Call) and n.exc.args:
             text = n.exc.args[0]
             parts = text.values if isinstance(text, ast.JoinedStr) else [text]
@@ -303,6 +309,76 @@ def test_what_needs_attention_opens_what_it_is_about(window, am, control, said):
 
 def test_the_page_knows_every_list_of_the_overview(am):  # noqa: F811
     assert {k for k, v in am.overview().items() if isinstance(v, list)} == {x[0] for x in pages.ATTENTION}
+
+
+# -- from a workbook --------------------------------------------------------------------------------------
+
+@pytest.fixture
+def page(window):
+    window.nav.setCurrentRow(IMPORT)
+    return window.pages[IMPORT]
+
+
+def opened(page, tmp_path, content):
+    file = tmp_path / "kontroller.xlsx"
+    file.write_bytes(content)
+    page.open_file(str(file))
+
+
+def test_what_is_wrong_with_a_workbook_is_said_in_danish(am, control, said):  # noqa: F811
+    i18n.set_language("da")
+    rows = [[None, "No number", "Text"], [4.1, "A", "Text"], [dt.datetime(2026, 2, 4), "B", "Text"],
+            ["X", "C", "Text", "Unknown", "Now and then", None, "A.8.13"], ["Y", "", "Text"], ["y", "", "Text"],
+            ["Z", "Only"], ["ctl-backup-01", "", "Text"], ["W", "a" * 301, "Text"]]
+    items = import_controls.plan(am, import_controls.read(book(*rows)))
+    messages = [m for i in items for m in (*i.problems, *i.warnings)]
+    assert len(messages) >= 11 and [m for m in messages if i18n.tr_message(m) == m] == []
+    for content in (b"no", book(["a"], header=["Nothing"])):
+        with pytest.raises(ValueError) as e:
+            import_controls.read(content)
+        assert i18n.tr_message(str(e.value)) != str(e.value)
+
+
+def test_a_workbook_is_shown_and_then_stored(page, am, control, tmp_path, said):  # noqa: F811
+    opened(page, tmp_path, book(BACKUP, ["K-2", "Heading"]))
+    assert cells(page.table, 1) == ["Cannot be used", "Skipped"] and not page.store_button.isEnabled()
+    page.framework.setText("ISO/IEC 27001:2022")
+    page.framework.editingFinished.emit()
+    assert cells(page.table, 1) == ["New", "Skipped"] and am.count(models.Control) == 1
+    page.table.choose(2)
+    assert "ISO/IEC 27001:2022:A.8.13" in page.detail.toPlainText()
+    page.store_button.click()
+    assert am.count(models.Control) == 2 and page.summary.text().startswith("Stored: 1 new")
+    assert not page.store_button.isEnabled() and said == []
+
+
+def test_changes_need_a_tick_and_a_reason_and_bad_rows_a_tick(page, am, control, tmp_path, said):  # noqa: F811
+    opened(page, tmp_path, book([control.key, "", "Backed up every hour."], [None, "x", "No number"]))
+    assert cells(page.table, 1) == ["Changed", "Cannot be used"] and not page.store_button.isEnabled()
+    page.table.choose(2)
+    assert "Now: Backed up every hour." in page.detail.toPlainText()
+    page.skip_errors.setChecked(True)
+    page.update_changed.setChecked(True)
+    assert not page.store_button.isEnabled()
+    page.reason.setText("Version 1.3")
+    page.store_button.click()
+    versions = am.control(control.key)["versions"]
+    assert versions[-1].description == "Backed up every hour." and "Version 1.3" in versions[-1].change_reason
+    assert said == []
+
+
+def test_columns_that_are_not_recognised_are_chosen_by_hand(page, tmp_path, said, monkeypatch):
+    opened(page, tmp_path, book(["K1", "Logs are read", "A"], header=["Our code", "What", "Who"], before=[["A list"]]))
+    assert "Name the columns by hand" in said.pop() and page.columns.isEnabled() and page.items == []
+
+    def choose(form):
+        for f, h in (("key", "Our code"), ("description", "What"), ("owner", "Who")):
+            form.columns[f].setCurrentIndex(form.columns[f].findData(h))
+        form.accept()
+        return True
+    monkeypatch.setattr(dialogs.ColumnsForm, "exec", choose)
+    page.columns.click()
+    assert [(i.action, i.key, i.fields["owner"]) for i in page.items] == [("create", "K1", "A")] and said == []
 
 
 def test_a_database_that_cannot_be_read_is_said(window, am, said, monkeypatch):  # noqa: F811

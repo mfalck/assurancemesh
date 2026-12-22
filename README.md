@@ -63,12 +63,39 @@ database as the command line; its address is shown at the bottom left.
 - **Needs attention:** what is late, does not work or must be looked at again. Double-click a row to open it.
 - **Findings:** their state and deadline, the evidence they are closed on, and accepted risks.
 - **Reports and evidence:** register where they are kept, and record what a review found.
+- **From Excel:** choose a workbook, see what each row becomes, and store it. Columns that are not recognised are chosen
+  by hand.
 
 What a test or a report shows is never turned into a conclusion: the result and the conclusion start as not chosen or
 not assessed. References to ContractMesh's services and suppliers are shown, and are recorded over the API.
 
 Reports are not read from PDF, nor findings from Excel: RiskMesh can do both, but does not store them once AssuranceMesh
-owns them. The command line adds and lists controls; everything can be recorded over the API.
+owns them. The command line adds, imports and lists controls; everything can be recorded over the API.
+
+### Controls from Excel
+
+```powershell
+py -m assurancemesh.cli control import D:\kontroller.xlsx --framework "ISO/IEC 27001:2022"
+py -m assurancemesh.cli control import D:\kontroller.xlsx --framework "ISO/IEC 27001:2022" --apply
+```
+
+The first command writes nothing: it says which columns were read and which were not, and what each row would become. The
+second stores the new controls, all or none.
+
+- **What it needs:** a row per control, with its number and what it does. Title, objective, kind, frequency, automated,
+  owner, references and notes are read when they are there. English and Danish headers are recognised; name others by
+  hand: `--column "description=Our wording"`.
+- **References:** several in one cell are separated by a comma, a semicolon or a new line. `A.8.13` needs `--framework`;
+  `ISO/IEC 27001:2022:A.8.13` says it itself.
+- **Not concluded:** a column that says a control is implemented or effective is not read. All three questions start as
+  not assessed.
+- **Numbers:** format the number column as text in Excel. As a number, 4.10 is read as 4.1, and Excel can make 4.2 a date.
+- **A new edition of the workbook** shows what changed. `--apply --update --reason "Version 1.3"` stores it: a new
+  description is a new version, and earlier conclusions are shown as made on the earlier one. An empty cell changes
+  nothing, and a control that is no longer in the workbook stays.
+- **Rows that cannot be used** stop the import, unless `--skip-errors` leaves them out.
+
+The workbook is not kept; the audit log has its name and SHA-256.
 
 ## What other programs read
 

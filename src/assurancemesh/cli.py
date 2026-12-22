@@ -7,6 +7,7 @@ ContractMesh, RiskMesh and more than one person.
 
 import argparse
 import getpass
+import io
 import json
 import os
 import sys
@@ -14,6 +15,7 @@ from typing import Any, List, Optional
 
 from coremesh.errors import DomainError
 from coremesh.export import csv_text
+from coremesh.files import read_at_most
 from coremesh.http.host_check import is_local
 from coremesh.urls import without_password
 
@@ -65,6 +67,17 @@ def build_parser() -> argparse.ArgumentParser:
     ca.add_argument("--owner")
     ca.add_argument("--ref", action="append", default=[], metavar="FRAMEWORK:VERSION:REF",
                     help="e.g. 'ISO/IEC 27001:2022:A.8.13' (repeatable)")
+    ci = control.add_parser("import", help="controls from an Excel workbook: first only what would happen")
+    ci.add_argument("file", help="an .xlsx file with a row per control")
+    ci.add_argument("--sheet", help="default: the one with the most controls")
+    ci.add_argument("--column", action="append", default=[], metavar="FIELD=HEADER",
+                    help="name a column by hand, e.g. description=Kontrolaktivitet; 'owner=' leaves the owner out")
+    ci.add_argument("--framework", metavar="NAME:VERSION",
+                    help="what a reference such as A.8.13 is to when it does not say, e.g. 'ISO/IEC 27001:2022'")
+    ci.add_argument("--apply", action="store_true", help="write (without: only say what would happen)")
+    ci.add_argument("--update", action="store_true", help="also change the controls that are here; needs --reason")
+    ci.add_argument("--reason", help="why they change, kept with each new version")
+    ci.add_argument("--skip-errors", action="store_true", help="import the rest when some rows cannot be used")
     control.add_parser("list").add_argument("--search")
     control.add_parser("status").add_argument("control")
     sub.add_parser("overview").add_argument("--days", type=int, default=30)
@@ -84,9 +97,52 @@ def main(argv: Optional[List[str]] = None) -> int:
     args = build_parser().parse_args(argv)
     try:
         return _run(args)
-    except (DomainError, ValueError) as e:
+    except (DomainError, ValueError, OSError) as e:
         print(f"{type(e).__name__}: {e}", file=sys.stderr)
         return 1
+
+
+def _short(value: Any, longest: int = 70) -> str:
+    text = " ".join(str(value if value is not None else "").split())
+    return text if len(text) <= longest else text[:longest - 1] + "…"
+
+
+def _import_controls(am: AssuranceMesh, args: argparse.Namespace) -> int:
+    """Shows what a workbook would do to the controls, and does it with --apply."""
+    from . import import_controls as imp
+    if any("=" not in c for c in args.column):
+        raise ValueError("--column is FIELD=HEADER, e.g. --column description=Kontrolaktivitet")
+    if isinstance(sys.stdout, io.TextIOWrapper):
+        sys.stdout.reconfigure(errors="replace")       # a character the console cannot show must not stop it
+    columns = dict(c.partition("=")[::2] for c in args.column)
+    sheet = imp.read(read_at_most(args.file, imp.MAX_BYTES, "The workbook"), args.file, args.sheet,
+                     {f.strip(): h.strip() for f, h in columns.items()})
+    print(f"Sheet {sheet.name!r}, header in row {sheet.header_row}")
+    print("  read:     " + ", ".join(f"{f} from {h!r}" for f, h in sheet.columns.items()))
+    if sheet.unused:
+        print("  not read: " + ", ".join(repr(h) for h in sheet.unused))
+    if args.apply:
+        _print(imp.apply(am, sheet, framework=args.framework, update=args.update, reason=args.reason,
+                         skip_errors=args.skip_errors))
+        return 0
+    items = imp.plan(am, sheet, framework=args.framework)
+    for i in items:
+        if i.action != "same" or i.warnings:
+            print(f"{i.action:<7} row {i.row:<5} {i.key:<14} {_short(i.title)}")
+        for f, (old, new) in i.changes.items():
+            print(f"          {f}: {_short(old)}  ->  {_short(new)}")
+        for p in i.problems:
+            print(f"          {p}")
+        for w in i.warnings:
+            print(f"          note: {w}")
+    counts = {a: sum(1 for i in items if i.action == a) for a in ("create", "change", "same", "skip", "error")}
+    print(f"{counts['create']} new, {counts['change']} changed, {counts['same']} the same, {counts['skip']} without "
+          f"a description, {counts['error']} that cannot be used")
+    print("Nothing written. Run again with --apply" + (
+        ", and --update --reason \"...\" to change those that are here" if counts["change"] else "") + (
+        "; correct the rows that cannot be used, or leave them out with --skip-errors" if counts["error"] else "")
+        + ".", file=sys.stderr)
+    return 0
 
 
 def _run(args: argparse.Namespace) -> int:
@@ -129,6 +185,8 @@ def _run(args: argparse.Namespace) -> int:
                 framework, _, version = framework.rpartition(":")
                 refs.append({"framework": framework, "version": version, "ref": rest})
             _print(am.create_control(args.key, args.title, args.description, owner=args.owner, framework_refs=refs))
+        elif args.control_command == "import":
+            return _import_controls(am, args)
         elif args.control_command == "list":
             for c in am.controls(args.search):
                 st = am.status(c.id)["dimensions"]
