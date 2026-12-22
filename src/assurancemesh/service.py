@@ -1,0 +1,609 @@
+"""
+What can be done with AssuranceMesh, and its rules. The API and the command line both call this.
+
+Nothing is concluded for the user: a failed test does not make a control ineffective, and a passed one does
+not make it effective. The status says what was last concluded in each dimension, next to the tests and
+open findings since, so a reader sees when a conclusion no longer fits what happened after it.
+"""
+
+import contextlib
+import datetime as dt
+from typing import Any, ClassVar, Dict, Iterator, List, Optional, Sequence, Type, TypeVar
+
+from coremesh import caller as callers
+from coremesh import sql as audit_sql
+from coremesh.authorization import Roles, new_token, token_hash
+from coremesh.caller import Caller
+from coremesh.errors import AuthenticationError, ConflictError, NotFoundError, PermissionDenied, ValidationError
+from coremesh.values import date_of, one_of, ref
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from . import models
+from .models import Assessment, AssuranceReport, Control, ControlTest, ControlVersion, Evidence, Finding, Implementation
+
+T = TypeVar("T", bound=models.Base)
+ROLES = Roles("viewer", "editor", "admin")
+DATE_FIELDS = {"implemented_on", "period_start", "period_end", "assessed_on", "review_by", "performed_on",
+               "found_on", "due", "closed_on", "issued", "expires", "reviewed_on"}
+VOCABULARY = {"kind": None, "frequency": models.FREQUENCIES, "severity": models.SEVERITY,
+              "source": None, "report_type": models.REPORT_TYPES, "opinion": models.OPINIONS}
+
+
+def today() -> dt.date:
+    return dt.date.today()
+
+
+class AssuranceMesh:
+
+    def __init__(self, sessions: Any, actor: str = ""):
+        self.sessions = sessions
+        self.local_actor = actor or "local"
+        self._own = Caller(actor=self.local_actor)
+
+    @property
+    def caller(self) -> Caller:
+        return callers.current(self._own)
+
+    begin_request = staticmethod(callers.begin_request)
+
+    def act_as(self, actor: str, actor_id: Optional[str] = None, role: Optional[str] = None) -> None:
+        self._own = Caller(actor=actor, actor_id=actor_id, role=role)
+
+    @contextlib.contextmanager
+    def read(self) -> Iterator[Session]:
+        with self.sessions() as s:
+            yield s
+
+    @contextlib.contextmanager
+    def write(self, reason: Optional[str] = None) -> Iterator[Session]:
+        self.need("editor")
+        c = self.caller
+        with self.sessions() as s, s.begin():
+            s.info.update(c.audit_info(), actor=c.actor or self.local_actor, reason=reason or c.reason)
+            yield s
+
+    def need(self, role: str) -> None:
+        have = self.caller.role
+        if have is not None and not ROLES.decide(have, role):
+            raise PermissionDenied(f"This needs the role {role}; you have {have}.")
+
+    @staticmethod
+    def get(s: Session, cls: Type[T], entity_id: str) -> T:
+        obj = s.get(cls, entity_id)
+        if obj is None:
+            raise NotFoundError(f"{cls.__name__} {entity_id!r} not found.")
+        return obj
+
+    def _control(self, s: Session, key_or_id: str) -> Control:
+        found = s.get(Control, key_or_id) or s.scalar(select(Control).where(Control.key == key_or_id))
+        if found is None:
+            raise NotFoundError(f"Control {key_or_id!r} not found.")
+        return found
+
+    @staticmethod
+    def _apply(obj: Any, fields: Dict[str, Any], allowed: Sequence[str]) -> None:
+        unknown = set(fields) - set(allowed)
+        if unknown:
+            raise ValidationError(f"Unknown fields: {', '.join(sorted(unknown))}.")
+        for name, value in fields.items():
+            if name in DATE_FIELDS:
+                value = date_of(value, name)
+            vocabulary = VOCABULARY.get(name)
+            if vocabulary and value is not None:
+                one_of(value, vocabulary, name)
+            setattr(obj, name, value)
+
+    @staticmethod
+    def _new(s: Session, obj: T) -> T:
+        s.add(obj)
+        try:
+            s.flush()
+        except Exception as e:
+            if "unique" in str(e).lower():
+                raise ConflictError(f"A {type(obj).__name__} with that key or name already exists.") from None
+            raise
+        return obj
+
+    def _evidence(self, s: Session, ids: Sequence[str]) -> List[str]:
+        for e in ids:
+            self.get(s, Evidence, e)
+        return list(ids)
+
+    # -- controls -------------------------------------------------------------------------------------------
+
+    CONTROL_FIELDS = ("title", "kind", "frequency", "owner", "automated", "framework_refs", "state", "notes")
+
+    def create_control(self, key: str, title: str, description: str, objective: Optional[str] = None,
+                       **fields: Any) -> Control:
+        with self.write() as s:
+            c = Control(key=key.strip(), title=title.strip())
+            self._apply(c, fields, self.CONTROL_FIELDS)
+            self._check_control(c)
+            self._new(s, c)
+            self._version(s, c, 1, description, objective, None)
+            return c
+
+    def update_control(self, control: str, reason: Optional[str] = None, **fields: Any) -> Control:
+        with self.write(reason) as s:
+            c = self._control(s, control)
+            self._apply(c, fields, self.CONTROL_FIELDS)
+            self._check_control(c)
+            return c
+
+    def _check_control(self, c: Control) -> None:
+        if not c.key or not c.title:
+            raise ValidationError("A control needs a key and a title.")
+        one_of(c.kind, models.CONTROL_KINDS, "The kind")
+        one_of(c.state, models.CONTROL_STATES, "The state")
+        refs = []
+        for r in c.framework_refs or []:
+            if not (isinstance(r, dict) and all(str(r.get(k) or "").strip() for k in ("framework", "version", "ref"))):
+                raise ValidationError("A framework reference names the framework, its version and the reference, "
+                                      "e.g. ISO/IEC 27001, 2022, A.8.13.")
+            refs.append({k: str(r[k]).strip() for k in ("framework", "version", "ref")})
+        c.framework_refs = refs
+
+    def _version(self, s: Session, c: Control, number: int, description: str, objective: Optional[str],
+                 reason: Optional[str]) -> ControlVersion:
+        if not (description or "").strip():
+            raise ValidationError("Describe what the control does.")
+        return self._new(s, ControlVersion(control_id=c.id, number=number, description=description.strip(),
+                                           objective=objective, change_reason=reason))
+
+    def revise_control(self, control: str, description: str, reason: str,
+                       objective: Optional[str] = None) -> ControlVersion:
+        """A new description. Assessments of the earlier one are kept, and say which version they assessed."""
+        if not (reason or "").strip():
+            raise ValidationError("Say why the control changed.")
+        with self.write(reason) as s:
+            c = self._control(s, control)
+            last = self._current_version(s, c.id)
+            return self._version(s, c, last.number + 1, description, objective or last.objective, reason)
+
+    @staticmethod
+    def _current_version(s: Session, control_id: str) -> ControlVersion:
+        v = s.scalar(select(ControlVersion).where(ControlVersion.control_id == control_id)
+                     .order_by(ControlVersion.number.desc()).limit(1))
+        assert v is not None
+        return v
+
+    def controls(self, search: Optional[str] = None, framework: Optional[str] = None) -> List[Control]:
+        with self.read() as s:
+            out = list(s.scalars(select(Control).order_by(Control.key)))
+        if search:
+            out = [c for c in out if search.casefold() in f"{c.key} {c.title}".casefold()]
+        if framework:
+            out = [c for c in out if any(r["framework"] == framework for r in c.framework_refs or [])]
+        return out
+
+    def control(self, control: str) -> Dict[str, Any]:
+        """A control with its whole history."""
+        with self.read() as s:
+            c = self._control(s, control)
+
+            def rows(cls: Any) -> List[Any]:
+                return list(s.scalars(select(cls).where(cls.control_id == c.id).order_by(cls.created_at)))
+            return {"control": c, "versions": rows(ControlVersion), "implementations": rows(Implementation),
+                    "assessments": rows(Assessment), "tests": rows(ControlTest), "findings": rows(Finding),
+                    "reports": [r for r in s.scalars(select(AssuranceReport)) if c.id in (r.control_ids or [])]}
+
+    # -- implementations ------------------------------------------------------------------------------------
+
+    IMPLEMENTATION_FIELDS = ("scope", "service", "supplier", "description", "owner", "state", "implemented_on")
+
+    def add_implementation(self, control: str, scope: str, **fields: Any) -> Implementation:
+        with self.write() as s:
+            c = self._control(s, control)
+            i = Implementation(control_id=c.id, scope=scope.strip())
+            self._apply(i, fields, self.IMPLEMENTATION_FIELDS)
+            self._check_implementation(i)
+            return self._new(s, i)
+
+    def update_implementation(self, implementation_id: str, reason: Optional[str] = None,
+                              **fields: Any) -> Implementation:
+        with self.write(reason) as s:
+            i = self.get(s, Implementation, implementation_id)
+            self._apply(i, fields, self.IMPLEMENTATION_FIELDS)
+            self._check_implementation(i)
+            return i
+
+    @staticmethod
+    def _check_implementation(i: Implementation) -> None:
+        if not i.scope:
+            raise ValidationError("Say where the control is implemented (scope).")
+        one_of(i.state, models.IMPLEMENTATION_STATES, "The state")
+        i.service = ref(i.service, "The service", "contractmesh", ("service",)) if i.service else None
+        i.supplier = ref(i.supplier, "The supplier", "contractmesh", ("supplier",)) if i.supplier else None
+        if i.state == "IMPLEMENTED" and i.implemented_on is None:
+            i.implemented_on = today()
+
+    # -- tests and assessments -------------------------------------------------------------------------------
+
+    def record_test(self, control: str, method: str, result: str, performed_by: str, *,
+                    implementation_id: Optional[str] = None, dimension: str = "OPERATING_EFFECTIVENESS",
+                    performed_on: Any = None, sample_size: Optional[int] = None, population: Optional[int] = None,
+                    exceptions: int = 0, period_start: Any = None, period_end: Any = None,
+                    description: Optional[str] = None, evidence_ids: Sequence[str] = ()) -> ControlTest:
+        with self.write() as s:
+            c = self._control(s, control)
+            one_of(method, models.TEST_METHODS, "The method")
+            one_of(result, models.TEST_RESULTS, "The result")
+            one_of(dimension, models.DIMENSIONS, "The dimension")
+            if not (performed_by or "").strip():
+                raise ValidationError("Say who performed the test.")
+            if implementation_id and self.get(s, Implementation, implementation_id).control_id != c.id:
+                raise ValidationError("The implementation is of another control.")
+            for name, n in (("sample_size", sample_size), ("population", population), ("exceptions", exceptions)):
+                if n is not None and (not isinstance(n, int) or n < 0):
+                    raise ValidationError(f"{name} is a whole number, 0 or more.")
+            if sample_size is not None and exceptions > sample_size:
+                raise ValidationError("There cannot be more exceptions than items tested.")
+            if population is not None and sample_size is not None and sample_size > population:
+                raise ValidationError("The sample cannot be larger than the population.")
+            if result == "PASSED" and exceptions:
+                raise ValidationError("A test with exceptions did not simply pass: PASSED_WITH_EXCEPTIONS or FAILED.")
+            start, end = date_of(period_start, "period_start"), date_of(period_end, "period_end")
+            if start and end and end < start:
+                raise ValidationError("The period ends before it starts.")
+            return self._new(s, ControlTest(
+                control_id=c.id, implementation_id=implementation_id, dimension=dimension, method=method,
+                performed_on=date_of(performed_on, "performed_on") or today(), performed_by=performed_by.strip(),
+                period_start=start, period_end=end, population=population, sample_size=sample_size,
+                exceptions=exceptions, result=result, description=description,
+                evidence_ids=self._evidence(s, evidence_ids)))
+
+    def assess(self, control: str, dimension: str, conclusion: str, rationale: str, assessed_by: str, *,
+               implementation_id: Optional[str] = None, statement: str = "JUDGEMENT",
+               limitations: Optional[str] = None, test_ids: Sequence[str] = (), evidence_ids: Sequence[str] = (),
+               period_start: Any = None, period_end: Any = None, assessed_on: Any = None,
+               review_by: Any = None) -> Assessment:
+        """A conclusion on one dimension. Operating effectiveness needs the tests or evidence it rests on, and
+        cannot be concluded for a control whose implementation has not been concluded."""
+        with self.write() as s:
+            c = self._control(s, control)
+            one_of(dimension, models.DIMENSIONS, "The dimension")
+            one_of(conclusion, models.CONCLUSIONS, "The conclusion")
+            one_of(statement, models.STATEMENT_KINDS, "The statement")
+            if not (rationale or "").strip() or not (assessed_by or "").strip():
+                raise ValidationError("An assessment needs its rationale and who made it.")
+            if implementation_id and self.get(s, Implementation, implementation_id).control_id != c.id:
+                raise ValidationError("The implementation is of another control.")
+            for t in test_ids:
+                if self.get(s, ControlTest, t).control_id != c.id:
+                    raise ValidationError("A test is of another control.")
+            evidence = self._evidence(s, evidence_ids)
+            if dimension == "OPERATING_EFFECTIVENESS" and conclusion in ("EFFECTIVE", "PARTIALLY_EFFECTIVE"):
+                if not (test_ids or evidence):
+                    raise ValidationError("Operating effectiveness rests on tests or evidence over a period: "
+                                          "name them.")
+                done = self._latest(s, c.id, "IMPLEMENTATION", implementation_id)
+                if done is None or done.conclusion not in ("EFFECTIVE", "PARTIALLY_EFFECTIVE"):
+                    raise ValidationError("Conclude on the implementation first: a control that is not shown to "
+                                          "be implemented cannot be shown to operate.")
+            v = self._current_version(s, c.id)
+            return self._new(s, Assessment(
+                control_id=c.id, implementation_id=implementation_id, control_version_id=v.id, dimension=dimension,
+                conclusion=conclusion, rationale=rationale.strip(), statement=statement, limitations=limitations,
+                test_ids=list(test_ids), evidence_ids=evidence, assessed_by=assessed_by.strip(),
+                assessed_on=date_of(assessed_on, "assessed_on") or today(),
+                period_start=date_of(period_start, "period_start"), period_end=date_of(period_end, "period_end"),
+                review_by=date_of(review_by, "review_by")))
+
+    @staticmethod
+    def _latest(s: Session, control_id: str, dimension: str,
+                implementation_id: Optional[str] = None) -> Optional[Assessment]:
+        q = select(Assessment).where(Assessment.control_id == control_id, Assessment.dimension == dimension)
+        if implementation_id:
+            q = q.where(Assessment.implementation_id == implementation_id)
+        return s.scalar(q.order_by(Assessment.created_at.desc(), Assessment.id.desc()).limit(1))
+
+    # -- status: what ContractMesh and RiskMesh read ---------------------------------------------------------
+
+    def status(self, control: str, on: Optional[dt.date] = None) -> Dict[str, Any]:
+        """The latest conclusion in each dimension, and what happened since: tests and open findings."""
+        on = on or today()
+        with self.read() as s:
+            c = self._control(s, control)
+            version = self._current_version(s, c.id)
+            tests = list(s.scalars(select(ControlTest).where(ControlTest.control_id == c.id)))
+            findings = list(s.scalars(select(Finding).where(Finding.control_id == c.id)))
+            dims: Dict[str, Dict[str, Any]] = {}
+            for d in models.DIMENSIONS:
+                a = self._latest(s, c.id, d)
+                if a is None:
+                    dims[d] = {"conclusion": "NOT_ASSESSED"}
+                    continue
+                later = [t for t in tests if t.dimension == d and t.performed_on > a.assessed_on]
+                dims[d] = {"conclusion": a.conclusion, "assessment_id": a.id, "assessed_on": a.assessed_on,
+                           "assessed_by": a.assessed_by, "statement": a.statement,
+                           "on_current_version": a.control_version_id == version.id,
+                           "overdue_review": bool(a.review_by and a.review_by < on),
+                           "failed_tests_since": sum(1 for t in later if t.result == "FAILED")}
+            performed = [t for t in tests if t.result != "NOT_PERFORMED"]
+            items = sum(t.sample_size or 0 for t in performed)
+            exceptions = sum(t.exceptions or 0 for t in performed if t.sample_size)
+            open_findings = [f for f in findings if f.state not in ("CLOSED", "VERIFIED")]
+            changed = max([c.updated_at, version.created_at, *[t.created_at for t in tests],
+                           *[f.updated_at for f in findings],
+                           *[a.created_at for a in s.scalars(select(Assessment).where(Assessment.control_id == c.id))]],
+                          key=lambda x: audit_sql.aware(x) or audit_sql.now())
+            return {
+                "control": {"app": "assurancemesh", "type": "control", "id": c.id, "label": f"{c.key} {c.title}"},
+                "key": c.key, "state": c.state, "version": version.number, "dimensions": dims,
+                "tests": {"performed": len(performed), "failed": sum(1 for t in performed if t.result == "FAILED"),
+                          "with_exceptions": sum(1 for t in performed if t.result == "PASSED_WITH_EXCEPTIONS"),
+                          "items_tested": items, "exceptions": exceptions,
+                          # only what was counted: no rate without items tested
+                          "exception_rate": round(exceptions / items, 4) if items else None,
+                          "last": max((t.performed_on for t in performed), default=None)},
+                "open_findings": {sev: sum(1 for f in open_findings if f.severity == sev) for sev in models.SEVERITY},
+                "as_of": on, "changed_at": audit_sql.aware(changed)}
+
+    def statuses(self, changed_since: Optional[dt.datetime] = None) -> List[Dict[str, Any]]:
+        out = [self.status(c.id) for c in self.controls()]
+        if changed_since is not None:
+            since = audit_sql.aware(changed_since)
+            out = [x for x in out if since is not None and x["changed_at"] >= since]
+        return out
+
+    # -- findings ---------------------------------------------------------------------------------------------
+
+    FINDING_FIELDS = ("title", "description", "source", "control_id", "implementation_id", "test_id", "report_id",
+                      "severity", "owner", "found_on", "due")
+
+    def create_finding(self, key: str, title: str, **fields: Any) -> Finding:
+        with self.write() as s:
+            f = Finding(key=key.strip(), title=title.strip(), found_on=today())
+            self._apply(f, fields, self.FINDING_FIELDS)
+            self._check_finding(s, f)
+            return self._new(s, f)
+
+    def update_finding(self, finding_id: str, reason: Optional[str] = None, **fields: Any) -> Finding:
+        with self.write(reason) as s:
+            f = self.get(s, Finding, finding_id)
+            if f.state == "CLOSED":
+                raise ConflictError("The finding is closed; reopen it to change it.")
+            self._apply(f, fields, self.FINDING_FIELDS)
+            self._check_finding(s, f)
+            return f
+
+    def _check_finding(self, s: Session, f: Finding) -> None:
+        if not f.key or not f.title:
+            raise ValidationError("A finding needs a key and a title.")
+        one_of(f.source, models.FINDING_SOURCES, "The source")
+        one_of(f.severity, models.SEVERITY, "The severity")
+        if f.control_id:
+            self.get(s, Control, f.control_id)
+        if f.test_id and self.get(s, ControlTest, f.test_id).control_id != f.control_id:
+            raise ValidationError("The test is of another control.")
+        if f.report_id:
+            self.get(s, AssuranceReport, f.report_id)
+
+    def set_finding_state(self, finding_id: str, state: str, reason: Optional[str] = None,
+                          evidence_ids: Sequence[str] = (), acceptance: Optional[Dict[str, Any]] = None) -> Finding:
+        """CLOSED and VERIFIED need evidence. RISK_ACCEPTED needs who accepted it, when, until when and why;
+        AssuranceMesh records the decision, it does not make it."""
+        with self.write(reason) as s:
+            f = self.get(s, Finding, finding_id)
+            one_of(state, models.FINDING_STATES, "The state")
+            evidence = self._evidence(s, evidence_ids)
+            if f.state == "CLOSED" and state != "CLOSED" and not (reason or "").strip():
+                raise ValidationError("Say why the finding is reopened.")
+            if state in ("VERIFIED", "CLOSED") and not (evidence or f.closure_evidence_ids):
+                raise ValidationError("Name the evidence that the finding is remedied.")
+            if state == "RISK_ACCEPTED":
+                need = ("decided_by", "decided_on", "until", "justification")
+                if not (acceptance and all(str(acceptance.get(k) or "").strip() for k in need)):
+                    raise ValidationError(f"An acceptance names {', '.join(need)}.")
+                f.acceptance = {k: str(acceptance[k]) for k in need} | {
+                    "scope": acceptance.get("scope"), "kind": acceptance.get("kind", "INTERNAL")}
+                one_of(f.acceptance["kind"], ("INTERNAL", "CUSTOMER", "REGULATORY"), "The acceptance's kind")
+                date_of(f.acceptance["decided_on"], "decided_on")
+                date_of(f.acceptance["until"], "until")
+            if evidence:
+                f.closure_evidence_ids = sorted(set(f.closure_evidence_ids or []) | set(evidence))
+            f.closed_on = today() if state == "CLOSED" else None
+            f.state = state
+            return f
+
+    def findings(self, state: Optional[str] = None, control: Optional[str] = None) -> List[Finding]:
+        with self.read() as s:
+            q = select(Finding).order_by(Finding.key)
+            if state:
+                q = q.where(Finding.state == state)
+            if control:
+                q = q.where(Finding.control_id == self._control(s, control).id)
+            return list(s.scalars(q))
+
+    # -- assurance reports and evidence ------------------------------------------------------------------------
+
+    REPORT_FIELDS = ("report_type", "issuer", "subject", "period_start", "period_end", "issued", "expires", "opinion",
+                     "scope", "carve_outs", "user_entity_controls", "exceptions", "control_ids")
+
+    def register_report(self, title: str, kind: str, reference: str, **fields: Any) -> AssuranceReport:
+        with self.write() as s:
+            r = AssuranceReport(title=title.strip(), kind=kind, reference=reference.strip())
+            self._apply(r, fields, self.REPORT_FIELDS)
+            self._check_report(s, r)
+            return self._new(s, r)
+
+    def _check_report(self, s: Session, r: AssuranceReport) -> None:
+        one_of(r.kind, models.REPORT_KINDS, "The kind")
+        if not r.title or not r.reference:
+            raise ValidationError("A report needs a title and where the approved copy is kept.")
+        if r.kind in ("ISAE_3402", "SOC_1", "SOC_2") and r.report_type == "NOT_APPLICABLE":
+            raise ValidationError("Say whether it is a type 1 (design at a date) or type 2 (operation over a "
+                                  "period) report.")
+        if r.report_type == "TYPE_2" and not (r.period_start and r.period_end):
+            raise ValidationError("A type 2 report covers a period: give its start and end.")
+        if r.period_start and r.period_end and r.period_end < r.period_start:
+            raise ValidationError("The period ends before it starts.")
+        r.subject = ref(r.subject, "The subject", "contractmesh", ("supplier",)) if r.subject else None
+        for c in r.control_ids or []:
+            self.get(s, Control, c)
+        for e in r.exceptions or []:
+            if not (isinstance(e, dict) and str(e.get("text") or "").strip()):
+                raise ValidationError("An exception in a report needs its text.")
+
+    def review_report(self, report_id: str, conclusion: str, reviewed_by: str, reviewed_on: Any = None,
+                      **fields: Any) -> AssuranceReport:
+        """What the report shows for us, by someone who read it. It shows nothing for a control not in it."""
+        with self.write() as s:
+            r = self.get(s, AssuranceReport, report_id)
+            if not (conclusion or "").strip() or not (reviewed_by or "").strip():
+                raise ValidationError("A review needs its conclusion and who made it.")
+            self._apply(r, fields, ("carve_outs", "user_entity_controls", "exceptions", "control_ids", "scope"))
+            self._check_report(s, r)
+            r.conclusion, r.reviewed_by = conclusion.strip(), reviewed_by.strip()
+            r.reviewed_on = date_of(reviewed_on, "reviewed_on") or today()
+            return r
+
+    def reports(self) -> List[AssuranceReport]:
+        with self.read() as s:
+            return list(s.scalars(select(AssuranceReport).order_by(AssuranceReport.issued.desc().nulls_last())))
+
+    def register_evidence(self, title: str, reference: str, **fields: Any) -> Evidence:
+        with self.write() as s:
+            e = Evidence(title=title.strip(), reference=reference.strip())
+            self._apply(e, fields, ("source", "period_start", "period_end", "expires", "limitations", "control_ids"))
+            if not e.title or not e.reference:
+                raise ValidationError("Evidence needs a title and where it is kept.")
+            for c in e.control_ids or []:
+                self.get(s, Control, c)
+            return self._new(s, e)
+
+    def review_evidence(self, evidence_id: str, state: str, reviewed_by: str, limitations: Optional[str] = None,
+                        reviewed_on: Any = None) -> Evidence:
+        with self.write() as s:
+            e = self.get(s, Evidence, evidence_id)
+            one_of(state, ("REVIEWED", "SUPPORTS_CONTROL", "INSUFFICIENT"), "The review")
+            if not (reviewed_by or "").strip():
+                raise ValidationError("Say who reviewed it.")
+            if state == "SUPPORTS_CONTROL" and not e.control_ids:
+                raise ValidationError("Name the controls it supports.")
+            if state == "INSUFFICIENT" and not (limitations or e.limitations or "").strip():
+                raise ValidationError("Say why it is not enough (limitations).")
+            e.state, e.reviewed_by = state, reviewed_by.strip()
+            e.reviewed_on = date_of(reviewed_on, "reviewed_on") or today()
+            if limitations is not None:
+                e.limitations = limitations
+            return e
+
+    @staticmethod
+    def evidence_state(e: Evidence, on: Optional[dt.date] = None) -> str:
+        return "EXPIRED" if e.expires and e.expires < (on or today()) else e.state
+
+    # -- overview -----------------------------------------------------------------------------------------------
+
+    def overview(self, within_days: int = 30) -> Dict[str, Any]:
+        """What needs attention. Counts and lists only."""
+        on = today()
+        soon = on + dt.timedelta(days=within_days)
+        statuses = self.statuses()
+        with self.read() as s:
+            reports = list(s.scalars(select(AssuranceReport)))
+            evidence = list(s.scalars(select(Evidence)))
+            findings = [f for f in s.scalars(select(Finding)) if f.state not in ("CLOSED", "VERIFIED")]
+
+        def brief(x: Dict[str, Any]) -> Dict[str, Any]:
+            return {"id": x["control"]["id"], "key": x["key"]}
+        oe = "OPERATING_EFFECTIVENESS"
+        return {
+            "controls": len(statuses),
+            "by_dimension": {d: _count(x["dimensions"][d]["conclusion"] for x in statuses) for d in models.DIMENSIONS},
+            "no_operating_evidence": [brief(x) for x in statuses if x["dimensions"][oe]["conclusion"] == "NOT_ASSESSED"
+                                      and x["state"] == "ACTIVE"],
+            "ineffective": [brief(x) for x in statuses
+                            if any(v["conclusion"] == "INEFFECTIVE" for v in x["dimensions"].values())],
+            "failed_tests_since_assessment": [brief(x) for x in statuses
+                                              if any(v.get("failed_tests_since") for v in x["dimensions"].values())],
+            "assessed_on_an_older_version": [brief(x) for x in statuses if any(
+                v.get("on_current_version") is False for v in x["dimensions"].values())],
+            "reviews_overdue": [brief(x) for x in statuses
+                                if any(v.get("overdue_review") for v in x["dimensions"].values())],
+            "open_findings": _count(f.severity for f in findings),
+            "findings_overdue": [{"id": f.id, "key": f.key, "due": f.due} for f in findings if f.due and f.due < on],
+            "acceptances_expired": [{"id": f.id, "key": f.key} for f in findings if f.state == "RISK_ACCEPTED"
+                                    and f.acceptance and (date_of(f.acceptance["until"], "until") or on) < on],
+            "reports_expiring": [{"id": r.id, "title": r.title, "expires": r.expires} for r in reports
+                                 if r.expires and on <= r.expires <= soon],
+            "reports_expired": [{"id": r.id, "title": r.title, "expires": r.expires} for r in reports
+                                if r.expires and r.expires < on],
+            "reports_not_reviewed": [{"id": r.id, "title": r.title} for r in reports if not r.reviewed_by],
+            "evidence_expired": [{"id": e.id, "title": e.title} for e in evidence
+                                 if self.evidence_state(e, on) == "EXPIRED"],
+        }
+
+    # -- tokens and the audit log ---------------------------------------------------------------------------
+
+    def create_token(self, name: str, role: str, days: Optional[int] = 90) -> str:
+        self.need("admin")
+        one_of(role, ROLES.names, "The role")
+        if days is not None and not 1 <= days <= 3650:
+            raise ValidationError("A token lasts from 1 to 3650 days.")
+        token = new_token("am_")
+        with self.write() as s:
+            self._new(s, models.ApiToken(name=name.strip(), role=role, token_hash=token_hash(token),
+                                         expires=audit_sql.now() + dt.timedelta(days=days) if days else None))
+        return token
+
+    def revoke_token(self, name: str) -> None:
+        self.need("admin")
+        with self.write() as s:
+            t = s.scalar(select(models.ApiToken).where(models.ApiToken.name == name))
+            if t is None:
+                raise NotFoundError(f"No token named {name!r}.")
+            t.revoked = True
+
+    def resolve_token(self, token: str) -> models.ApiToken:
+        with self.read() as s:
+            t = s.scalar(select(models.ApiToken).where(models.ApiToken.token_hash == token_hash(token or "-")))
+            expires = audit_sql.aware(t.expires) if t is not None else None
+            if t is None or t.revoked or (expires is not None and expires < audit_sql.now()):
+                raise AuthenticationError("The token is not valid.")
+            return t
+
+    def audit_log(self, **filters: Any) -> List[Dict[str, Any]]:
+        self.need("admin")
+        with self.read() as s:
+            return audit_sql.entries(s, models.AUDIT_LOG, **filters)
+
+    def verify_audit(self) -> Dict[str, Any]:
+        with self.read() as s:
+            return audit_sql.verify(s, models.AUDIT_LOG)
+
+    def record_event(self, action: str, entity_type: str, entity_id: Optional[str], details: Dict[str, Any]) -> None:
+        with self.sessions() as s, s.begin():
+            s.info.update(self.caller.audit_info())
+            audit_sql.append(s, models.AUDIT_LOG, action, entity_type, entity_id, details)
+
+    def count(self, cls: Type[Any]) -> int:
+        with self.read() as s:
+            return int(s.scalar(select(func.count()).select_from(cls)) or 0)
+
+    EXPORT_COLUMNS: ClassVar[Sequence[str]] = (
+        "key", "title", "kind", "owner", "version", "design", "implementation", "operating_effectiveness",
+        "tests", "failed_tests", "exception_rate", "open_findings", "frameworks")
+
+    def export_rows(self) -> List[Dict[str, Any]]:
+        rows = []
+        for c in self.controls():
+            st = self.status(c.id)
+            d = st["dimensions"]
+            rows.append({"key": c.key, "title": c.title, "kind": c.kind, "owner": c.owner, "version": st["version"],
+                         "design": d["DESIGN"]["conclusion"], "implementation": d["IMPLEMENTATION"]["conclusion"],
+                         "operating_effectiveness": d["OPERATING_EFFECTIVENESS"]["conclusion"],
+                         "tests": st["tests"]["performed"], "failed_tests": st["tests"]["failed"],
+                         "exception_rate": st["tests"]["exception_rate"],
+                         "open_findings": sum(st["open_findings"].values()),
+                         "frameworks": "; ".join(f"{r['framework']} {r['version']} {r['ref']}"
+                                                 for r in c.framework_refs or [])})
+        return rows
+
+
+def _count(values: Any) -> Dict[str, int]:
+    out: Dict[str, int] = {}
+    for v in values:
+        out[v] = out.get(v, 0) + 1
+    return out

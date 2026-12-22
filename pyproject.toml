@@ -1,0 +1,48 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "assurancemesh"
+version = "0.1.0"
+description = "Controls: their implementations, tests, assessments, findings and assurance reports"
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.10"
+dependencies = [
+    "coremesh[sql,http]>=0.1,<0.2",
+    "sqlalchemy>=2.0",
+    "fastapi>=0.115",
+    "uvicorn>=0.30",
+]
+
+[project.optional-dependencies]
+postgres = ["psycopg[binary]>=3.2"]
+dev = ["pytest>=8", "ruff>=0.6", "mypy>=1.10"]
+
+[project.scripts]
+assurancemesh = "assurancemesh.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+assurancemesh = ["py.typed"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "RUF"]
+ignore = ["UP006", "UP007", "UP035", "UP045", "B008", "RUF001", "RUF002", "RUF003"]
+
+[tool.mypy]
+packages = ["assurancemesh"]
+mypy_path = "src"
+python_version = "3.10"
+ignore_missing_imports = true
+warn_unused_ignores = true

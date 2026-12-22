@@ -1,0 +1,215 @@
+"""
+AssuranceMesh's data: controls and their versions, how each is implemented and where, the tests of it,
+assessments of its design, implementation and operating effectiveness, findings, assurance reports
+(ISAE 3402, SOC 2, ...) and evidence references.
+
+Rules the model keeps:
+- A control is assessed in three separate dimensions. Describing a control does not make it implemented,
+  and implementing it does not make it effective: each is NOT_ASSESSED until someone concludes otherwise.
+- Tests, assessments and control versions are added, never changed. The newest assessment of a dimension
+  is the current one; the earlier ones stay as history.
+- Nothing here knows contracts or risks. Services and suppliers are references to ContractMesh
+  (app, type, id, label); RiskMesh reads the controls' status over the API.
+- Every insert, update and delete is in the audit log, in the same transaction (coremesh.sql).
+"""
+
+import datetime as dt
+from typing import Any, ClassVar, Dict, List, Optional
+
+from coremesh import sql as audit_sql
+from sqlalchemy import JSON, Boolean, Date, ForeignKey, Integer, MetaData, String, Text, UniqueConstraint
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+new_id, now = audit_sql.new_id, audit_sql.now
+
+
+class Base(audit_sql.DefaultsFirst, DeclarativeBase):
+    metadata = MetaData(naming_convention={
+        "ix": "ix_%(column_0_label)s", "uq": "uq_%(table_name)s_%(column_0_name)s",
+        "fk": "fk_%(table_name)s_%(column_0_name)s_%(referred_table_name)s", "pk": "pk_%(table_name)s"})
+    type_annotation_map: ClassVar[Dict[Any, Any]] = {
+        Dict[str, Any]: JSON, List[Any]: JSON, List[str]: JSON, List[Dict[str, Any]]: JSON}
+
+
+AUDIT_LOG = audit_sql.audit_table(Base.metadata)
+
+
+class Audited:
+    __audited__ = True
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    created_at: Mapped[dt.datetime] = mapped_column(default=now)
+    updated_at: Mapped[dt.datetime] = mapped_column(default=now, onupdate=now)
+
+
+# -- vocabularies ---------------------------------------------------------------------------------------------
+
+CONTROL_KINDS = ("PREVENTIVE", "DETECTIVE", "CORRECTIVE", "DIRECTIVE")
+CONTROL_STATES = ("ACTIVE", "RETIRED")
+FREQUENCIES = ("CONTINUOUS", "DAILY", "WEEKLY", "MONTHLY", "QUARTERLY", "YEARLY", "AD_HOC")
+IMPLEMENTATION_STATES = ("PLANNED", "IN_PROGRESS", "IMPLEMENTED", "RETIRED")
+DIMENSIONS = ("DESIGN", "IMPLEMENTATION", "OPERATING_EFFECTIVENESS")
+CONCLUSIONS = ("NOT_ASSESSED", "EFFECTIVE", "PARTIALLY_EFFECTIVE", "INEFFECTIVE", "NOT_APPLICABLE")
+TEST_METHODS = ("INQUIRY", "OBSERVATION", "INSPECTION", "REPERFORMANCE", "AUTOMATED")
+TEST_RESULTS = ("PASSED", "PASSED_WITH_EXCEPTIONS", "FAILED", "NOT_PERFORMED")
+SEVERITY = ("LOW", "MEDIUM", "HIGH", "CRITICAL")
+FINDING_SOURCES = ("CONTROL_TEST", "INTERNAL_AUDIT", "EXTERNAL_AUDIT", "ASSURANCE_REPORT", "PENETRATION_TEST",
+                   "VULNERABILITY_SCAN", "INCIDENT", "SELF_ASSESSMENT", "OTHER")
+FINDING_STATES = ("OPEN", "IN_REMEDIATION", "REMEDIATED", "VERIFIED", "CLOSED", "RISK_ACCEPTED")
+REPORT_KINDS = ("ISAE_3402", "ISAE_3000", "SOC_1", "SOC_2", "SOC_3", "ISO_27001_CERTIFICATE", "PENETRATION_TEST",
+                "INTERNAL_AUDIT", "SUPPLIER_ASSURANCE", "OTHER")
+REPORT_TYPES = ("TYPE_1", "TYPE_2", "NOT_APPLICABLE")
+OPINIONS = ("UNQUALIFIED", "QUALIFIED", "ADVERSE", "DISCLAIMER", "NOT_APPLICABLE")
+EVIDENCE_STATES = ("REGISTERED", "REVIEWED", "SUPPORTS_CONTROL", "INSUFFICIENT")
+STATEMENT_KINDS = ("FACT", "ASSUMPTION", "JUDGEMENT", "UNVERIFIED")
+
+
+# -- controls -------------------------------------------------------------------------------------------------
+
+class Control(Audited, Base):
+    """A control as defined; what it says it does is in its versions."""
+    __tablename__ = "controls"
+    key: Mapped[str] = mapped_column(String(60), unique=True)         # e.g. "CTL-BACKUP-01"
+    title: Mapped[str] = mapped_column(String(300))
+    kind: Mapped[str] = mapped_column(String(20), default="PREVENTIVE")
+    frequency: Mapped[Optional[str]] = mapped_column(String(20))
+    owner: Mapped[Optional[str]] = mapped_column(String(200))
+    automated: Mapped[bool] = mapped_column(Boolean, default=False)
+    # version-aware framework references: [{"framework": "ISO/IEC 27001", "version": "2022", "ref": "A.8.13"}]
+    framework_refs: Mapped[List[Dict[str, Any]]] = mapped_column(default=list)
+    state: Mapped[str] = mapped_column(String(20), default="ACTIVE")
+    notes: Mapped[Optional[str]] = mapped_column(Text)
+
+
+class ControlVersion(Audited, Base):
+    """What the control was described to do, as of a version. Never changed."""
+    __tablename__ = "control_versions"
+    __table_args__ = (UniqueConstraint("control_id", "number"),)
+    control_id: Mapped[str] = mapped_column(ForeignKey("controls.id"))
+    number: Mapped[int] = mapped_column(Integer)
+    description: Mapped[str] = mapped_column(Text)
+    objective: Mapped[Optional[str]] = mapped_column(Text)
+    change_reason: Mapped[Optional[str]] = mapped_column(Text)
+
+
+class Implementation(Audited, Base):
+    """How and where a control is put in place: for a service, system or supplier."""
+    __tablename__ = "implementations"
+    control_id: Mapped[str] = mapped_column(ForeignKey("controls.id"))
+    scope: Mapped[str] = mapped_column(String(300))                    # e.g. "Customer data platform"
+    service: Mapped[Optional[Dict[str, Any]]] = mapped_column(JSON)   # Ref to a ContractMesh service
+    supplier: Mapped[Optional[Dict[str, Any]]] = mapped_column(JSON)  # Ref to a ContractMesh supplier
+    description: Mapped[Optional[str]] = mapped_column(Text)
+    owner: Mapped[Optional[str]] = mapped_column(String(200))
+    state: Mapped[str] = mapped_column(String(20), default="PLANNED")
+    implemented_on: Mapped[Optional[dt.date]] = mapped_column(Date)
+
+
+class Assessment(Audited, Base):
+    """A person's conclusion on one dimension of a control (or of one implementation). Never changed."""
+    __tablename__ = "assessments"
+    control_id: Mapped[str] = mapped_column(ForeignKey("controls.id"))
+    implementation_id: Mapped[Optional[str]] = mapped_column(ForeignKey("implementations.id"))
+    control_version_id: Mapped[str] = mapped_column(ForeignKey("control_versions.id"))
+    dimension: Mapped[str] = mapped_column(String(30))
+    conclusion: Mapped[str] = mapped_column(String(30))
+    rationale: Mapped[str] = mapped_column(Text)
+    statement: Mapped[str] = mapped_column(String(20), default="JUDGEMENT")
+    limitations: Mapped[Optional[str]] = mapped_column(Text)
+    period_start: Mapped[Optional[dt.date]] = mapped_column(Date)
+    period_end: Mapped[Optional[dt.date]] = mapped_column(Date)
+    test_ids: Mapped[List[str]] = mapped_column(default=list)
+    evidence_ids: Mapped[List[str]] = mapped_column(default=list)
+    assessed_by: Mapped[str] = mapped_column(String(200))
+    assessed_on: Mapped[dt.date] = mapped_column(Date)
+    review_by: Mapped[Optional[dt.date]] = mapped_column(Date)
+
+
+class ControlTest(Audited, Base):
+    """A test that was performed, with its result. Never changed."""
+    __tablename__ = "control_tests"
+    control_id: Mapped[str] = mapped_column(ForeignKey("controls.id"))
+    implementation_id: Mapped[Optional[str]] = mapped_column(ForeignKey("implementations.id"))
+    dimension: Mapped[str] = mapped_column(String(30), default="OPERATING_EFFECTIVENESS")
+    method: Mapped[str] = mapped_column(String(20))
+    performed_on: Mapped[dt.date] = mapped_column(Date)
+    performed_by: Mapped[str] = mapped_column(String(200))
+    period_start: Mapped[Optional[dt.date]] = mapped_column(Date)
+    period_end: Mapped[Optional[dt.date]] = mapped_column(Date)
+    population: Mapped[Optional[int]] = mapped_column(Integer)
+    sample_size: Mapped[Optional[int]] = mapped_column(Integer)
+    exceptions: Mapped[int] = mapped_column(Integer, default=0)
+    result: Mapped[str] = mapped_column(String(30))
+    description: Mapped[Optional[str]] = mapped_column(Text)
+    evidence_ids: Mapped[List[str]] = mapped_column(default=list)
+
+
+class Finding(Audited, Base):
+    __tablename__ = "findings"
+    key: Mapped[str] = mapped_column(String(60), unique=True)
+    title: Mapped[str] = mapped_column(String(300))
+    description: Mapped[Optional[str]] = mapped_column(Text)
+    source: Mapped[str] = mapped_column(String(30), default="CONTROL_TEST")
+    control_id: Mapped[Optional[str]] = mapped_column(ForeignKey("controls.id"))
+    implementation_id: Mapped[Optional[str]] = mapped_column(ForeignKey("implementations.id"))
+    test_id: Mapped[Optional[str]] = mapped_column(ForeignKey("control_tests.id"))
+    report_id: Mapped[Optional[str]] = mapped_column(ForeignKey("assurance_reports.id"))
+    severity: Mapped[str] = mapped_column(String(10), default="MEDIUM")
+    owner: Mapped[Optional[str]] = mapped_column(String(200))
+    found_on: Mapped[dt.date] = mapped_column(Date)
+    due: Mapped[Optional[dt.date]] = mapped_column(Date)
+    state: Mapped[str] = mapped_column(String(20), default="OPEN")
+    closed_on: Mapped[Optional[dt.date]] = mapped_column(Date)
+    closure_evidence_ids: Mapped[List[str]] = mapped_column(default=list)
+    acceptance: Mapped[Optional[Dict[str, Any]]] = mapped_column(JSON)   # who accepted, when, until, why
+
+
+class AssuranceReport(Audited, Base):
+    """An assurance report someone else issued: what it covers, and what it does not."""
+    __tablename__ = "assurance_reports"
+    title: Mapped[str] = mapped_column(String(300))
+    kind: Mapped[str] = mapped_column(String(30))
+    report_type: Mapped[str] = mapped_column(String(20), default="NOT_APPLICABLE")
+    issuer: Mapped[Optional[str]] = mapped_column(String(200))              # the auditor
+    subject: Mapped[Optional[Dict[str, Any]]] = mapped_column(JSON)         # Ref to a ContractMesh supplier
+    reference: Mapped[str] = mapped_column(String(500))                     # where the approved copy is
+    period_start: Mapped[Optional[dt.date]] = mapped_column(Date)
+    period_end: Mapped[Optional[dt.date]] = mapped_column(Date)
+    issued: Mapped[Optional[dt.date]] = mapped_column(Date)
+    expires: Mapped[Optional[dt.date]] = mapped_column(Date)
+    opinion: Mapped[str] = mapped_column(String(20), default="NOT_APPLICABLE")
+    scope: Mapped[Optional[str]] = mapped_column(Text)
+    carve_outs: Mapped[Optional[str]] = mapped_column(Text)                 # subservice organisations left out
+    user_entity_controls: Mapped[List[str]] = mapped_column(default=list)   # what the customer must do itself
+    exceptions: Mapped[List[Dict[str, Any]]] = mapped_column(default=list)  # [{"control": "...", "text": "..."}]
+    control_ids: Mapped[List[str]] = mapped_column(default=list)            # our controls it gives evidence for
+    reviewed_by: Mapped[Optional[str]] = mapped_column(String(200))
+    reviewed_on: Mapped[Optional[dt.date]] = mapped_column(Date)
+    conclusion: Mapped[Optional[str]] = mapped_column(Text)                 # what the review concluded
+
+
+class Evidence(Audited, Base):
+    """A reference to evidence kept in an approved system; AssuranceMesh keeps no copy."""
+    __tablename__ = "evidence"
+    title: Mapped[str] = mapped_column(String(300))
+    reference: Mapped[str] = mapped_column(String(500))
+    source: Mapped[Optional[str]] = mapped_column(String(200))
+    period_start: Mapped[Optional[dt.date]] = mapped_column(Date)
+    period_end: Mapped[Optional[dt.date]] = mapped_column(Date)
+    expires: Mapped[Optional[dt.date]] = mapped_column(Date)
+    state: Mapped[str] = mapped_column(String(20), default="REGISTERED")
+    limitations: Mapped[Optional[str]] = mapped_column(Text)
+    reviewed_by: Mapped[Optional[str]] = mapped_column(String(200))
+    reviewed_on: Mapped[Optional[dt.date]] = mapped_column(Date)
+    control_ids: Mapped[List[str]] = mapped_column(default=list)
+
+
+class ApiToken(Audited, Base):
+    __tablename__ = "api_tokens"
+    name: Mapped[str] = mapped_column(String(100), unique=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    role: Mapped[str] = mapped_column(String(20))
+    expires: Mapped[Optional[dt.datetime]] = mapped_column()
+    revoked: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+SECRET_FIELDS = ("token_hash",)

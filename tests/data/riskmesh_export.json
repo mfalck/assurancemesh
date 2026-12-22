@@ -1,0 +1,893 @@
+{
+ "version": "3.0",
+ "suppliers": [
+  {
+   "id": "9f08584d-453a-4ef7-a2f4-5db6ed3146c3",
+   "created_at": "2026-12-22T06:31:32+00:00",
+   "updated_at": "2026-12-22T06:31:32+00:00",
+   "name": "Hyperscale DC GmbH",
+   "tier": "IMPORTANT",
+   "description": "Data centre used by our hosting provider",
+   "country": "DE",
+   "owner_id": null,
+   "contract_start": null,
+   "contract_end": null,
+   "next_review": null,
+   "processes_personal_data": false,
+   "data_locations": [
+    "DE"
+   ],
+   "certifications": [
+    "ISO 27001"
+   ],
+   "exit_plan": false,
+   "exit_weeks": null,
+   "exit_cost": null,
+   "exit_alternative": null,
+   "exit_tested": null,
+   "subcontractor_ids": [],
+   "lei": "DEMO00HYPERSCALEDC02",
+   "company_number": null,
+   "parent_company": "Hyperscale Group SE"
+  },
+  {
+   "id": "efc4b9c5-d73b-438c-9e45-39d67cbea76e",
+   "created_at": "2026-12-22T06:31:32+00:00",
+   "updated_at": "2026-12-22T06:31:32+00:00",
+   "name": "Nordic Cloud A/S",
+   "tier": "CRITICAL",
+   "description": "Hosting of production systems",
+   "country": "DK",
+   "owner_id": "706f90f6-ce95-44c8-92ac-1532972724b1",
+   "contract_start": "2024-01-01",
+   "contract_end": "2027-12-31",
+   "next_review": "2026-06-30",
+   "processes_personal_data": true,
+   "data_locations": [
+    "DK",
+    "DE"
+   ],
+   "certifications": [
+    "ISO 27001",
+    "ISAE 3402 type 2"
+   ],
+   "exit_plan": false,
+   "exit_weeks": null,
+   "exit_cost": null,
+   "exit_alternative": null,
+   "exit_tested": null,
+   "subcontractor_ids": [
+    "9f08584d-453a-4ef7-a2f4-5db6ed3146c3"
+   ],
+   "lei": "DEMO00NORDICCLOUD134",
+   "company_number": "DK12345678",
+   "parent_company": null
+  },
+  {
+   "id": "ad0a4511-1988-40de-a730-af05db1c849c",
+   "created_at": "2026-12-22T06:31:32+00:00",
+   "updated_at": "2026-12-22T06:31:32+00:00",
+   "name": "SecureMail ApS",
+   "tier": "IMPORTANT",
+   "description": "E-mail and notification service",
+   "country": "DK",
+   "owner_id": "706f90f6-ce95-44c8-92ac-1532972724b1",
+   "contract_start": null,
+   "contract_end": null,
+   "next_review": "2027-03-01",
+   "processes_personal_data": true,
+   "data_locations": [
+    "EU"
+   ],
+   "certifications": [
+    "ISO 27001"
+   ],
+   "exit_plan": true,
+   "exit_weeks": null,
+   "exit_cost": null,
+   "exit_alternative": null,
+   "exit_tested": null,
+   "subcontractor_ids": [],
+   "lei": null,
+   "company_number": "DK87654321",
+   "parent_company": null
+  }
+ ],
+ "services": [
+  {
+   "id": "a2b55591-c8e1-4448-a37a-efb9c7e662ef",
+   "created_at": "2026-12-22T06:31:32+00:00",
+   "updated_at": "2026-12-22T06:31:32+00:00",
+   "name": "Citizen self-service portal",
+   "business_unit_id": "33224bc2-1fae-46a7-920f-d5e8912b7dff",
+   "description": "SaaS portal our customers offer to their citizens",
+   "criticality": "CRITICAL",
+   "owner_id": "ec53ca63-eadd-478a-ae72-71bd5245be14",
+   "asset_ids": [
+    "4afae703-5252-4c40-91ff-6e4bff072bce",
+    "3ddcfb6d-a0a8-4187-b952-470da114777a"
+   ],
+   "supplier_ids": [
+    "efc4b9c5-d73b-438c-9e45-39d67cbea76e",
+    "ad0a4511-1988-40de-a730-af05db1c849c"
+   ],
+   "redundant_supplier_ids": [],
+   "redundancy_groups": [],
+   "failover_hours": null,
+   "failover_failure": null,
+   "rto_hours": 4,
+   "rpo_hours": 1,
+   "tolerance_hours": 8,
+   "tolerance_probability": 0.1,
+   "outage_cost_per_hour": 3000,
+   "ict_service_type": "Software as a service (SaaS)",
+   "data_locations": [
+    "DK",
+    "DE"
+   ]
+  },
+  {
+   "id": "54639c1d-81b1-42c6-86cc-d1a17439bb49",
+   "created_at": "2026-12-22T06:31:32+00:00",
+   "updated_at": "2026-12-22T06:31:32+00:00",
+   "name": "Meter data hub",
+   "business_unit_id": "f4bf8e53-d2e3-468c-8f0b-b446119d444c",
+   "description": null,
+   "criticality": "HIGH",
+   "owner_id": "706f90f6-ce95-44c8-92ac-1532972724b1",
+   "asset_ids": [
+    "3ddcfb6d-a0a8-4187-b952-470da114777a"
+   ],
+   "supplier_ids": [
+    "efc4b9c5-d73b-438c-9e45-39d67cbea76e"
+   ],
+   "redundant_supplier_ids": [],
+   "redundancy_groups": [],
+   "failover_hours": null,
+   "failover_failure": null,
+   "rto_hours": 8,
+   "rpo_hours": 0.25,
+   "tolerance_hours": 24,
+   "tolerance_probability": 0.05,
+   "outage_cost_per_hour": 2000,
+   "ict_service_type": "Data management and hosting",
+   "data_locations": [
+    "DK",
+    "DE"
+   ]
+  },
+  {
+   "id": "daec5ea0-ab8e-4e67-af47-efb3741c7875",
+   "created_at": "2026-12-22T06:31:32+00:00",
+   "updated_at": "2026-12-22T06:31:32+00:00",
+   "name": "Payroll processing",
+   "business_unit_id": "7ad9b041-2a72-441a-91cb-59eedcef18ac",
+   "description": null,
+   "criticality": "MEDIUM",
+   "owner_id": "e40e6167-7127-4e0b-9097-6668251c3bf3",
+   "asset_ids": [],
+   "supplier_ids": [],
+   "redundant_supplier_ids": [],
+   "redundancy_groups": [],
+   "failover_hours": null,
+   "failover_failure": null,
+   "rto_hours": null,
+   "rpo_hours": null,
+   "tolerance_hours": null,
+   "tolerance_probability": null,
+   "outage_cost_per_hour": null,
+   "ict_service_type": null,
+   "data_locations": []
+  }
+ ],
+ "customers": [
+  {
+   "id": "b064e9a4-17bc-4b64-af72-9390d2c03d66",
+   "created_at": "2026-12-22T06:31:32+00:00",
+   "updated_at": "2026-12-22T06:31:32+00:00",
+   "name": "North Municipality",
+   "sector": "municipal",
+   "regulations": [
+    "NIS2_IMPORTANT",
+    "GDPR"
+   ],
+   "service_ids": [
+    "a2b55591-c8e1-4448-a37a-efb9c7e662ef",
+    "daec5ea0-ab8e-4e67-af47-efb3741c7875"
+   ],
+   "critical_function": false,
+   "account_owner_id": "a2e503c8-38c1-4e1d-bfa1-8e7df17d768e",
+   "contract_start": null,
+   "contract_end": "2028-06-30",
+   "contract_value": 1800000,
+   "notification_hours": 24,
+   "audit_rights": true,
+   "exit_support": false,
+   "notes": null,
+   "penalty_per_hour": 2500,
+   "penalty_grace_hours": 8,
+   "penalty_cap": 150000,
+   "penalty_annual_cap": null,
+   "own_loss_per_outage_hour": null
+  },
+  {
+   "id": "dd8e4d3e-0379-4f6e-ab06-eb516624e713",
+   "created_at": "2026-12-22T06:31:32+00:00",
+   "updated_at": "2026-12-22T06:31:32+00:00",
+   "name": "South Energy Grid",
+   "sector": "energy",
+   "regulations": [
+    "NIS2_ESSENTIAL",
+    "CER"
+   ],
+   "service_ids": [
+    "54639c1d-81b1-42c6-86cc-d1a17439bb49"
+   ],
+   "critical_function": false,
+   "account_owner_id": "a2e503c8-38c1-4e1d-bfa1-8e7df17d768e",
+   "contract_start": null,
+   "contract_end": null,
+   "contract_value": 3200000,
+   "notification_hours": 12,
+   "audit_rights": true,
+   "exit_support": true,
+   "notes": null,
+   "penalty_per_hour": 10000,
+   "penalty_grace_hours": 2,
+   "penalty_cap": 500000,
+   "penalty_annual_cap": null,
+   "own_loss_per_outage_hour": null
+  },
+  {
+   "id": "b055dc02-4409-4d67-89c6-2718de79347a",
+   "created_at": "2026-12-22T06:31:32+00:00",
+   "updated_at": "2026-12-22T06:31:32+00:00",
+   "name": "East Savings Bank",
+   "sector": "finance",
+   "regulations": [
+    "DORA",
+    "GDPR"
+   ],
+   "service_ids": [
+    "a2b55591-c8e1-4448-a37a-efb9c7e662ef"
+   ],
+   "critical_function": true,
+   "account_owner_id": "a2e503c8-38c1-4e1d-bfa1-8e7df17d768e",
+   "contract_start": null,
+   "contract_end": null,
+   "contract_value": 2400000,
+   "notification_hours": 4,
+   "audit_rights": true,
+   "exit_support": false,
+   "notes": null,
+   "penalty_per_hour": 8000,
+   "penalty_grace_hours": 4,
+   "penalty_cap": 400000,
+   "penalty_annual_cap": null,
+   "own_loss_per_outage_hour": null
+  }
+ ],
+ "persons": [
+  {
+   "id": "e40e6167-7127-4e0b-9097-6668251c3bf3",
+   "created_at": "2026-12-22T06:31:32+00:00",
+   "updated_at": "2026-12-22T06:31:32+00:00",
+   "name": "John Smith",
+   "title": "CFO",
+   "email": "john.smith@example.com"
+  },
+  {
+   "id": "706f90f6-ce95-44c8-92ac-1532972724b1",
+   "created_at": "2026-12-22T06:31:32+00:00",
+   "updated_at": "2026-12-22T06:31:32+00:00",
+   "name": "Jane Doe",
+   "title": "CIO",
+   "email": "jane.doe@example.com"
+  },
+  {
+   "id": "9f3cd2b0-8ea1-4915-b9e0-1ff81ac56146",
+   "created_at": "2026-12-22T06:31:32+00:00",
+   "updated_at": "2026-12-22T06:31:32+00:00",
+   "name": "Mike Johnson",
+   "title": "HR Manager",
+   "email": "mike.johnson@example.com"
+  },
+  {
+   "id": "a2e503c8-38c1-4e1d-bfa1-8e7df17d768e",
+   "created_at": "2026-12-22T06:31:32+00:00",
+   "updated_at": "2026-12-22T06:31:32+00:00",
+   "name": "Robert Williams",
+   "title": "Sales Manager",
+   "email": "robert.williams@example.com"
+  },
+  {
+   "id": "ec53ca63-eadd-478a-ae72-71bd5245be14",
+   "created_at": "2026-12-22T06:31:32+00:00",
+   "updated_at": "2026-12-22T06:31:32+00:00",
+   "name": "David Lee",
+   "title": "Software Architect",
+   "email": "david.lee@example.com"
+  }
+ ],
+ "controls": [
+  {
+   "id": "5339025f-bbb1-4065-ba74-32bb676e65e8",
+   "created_at": "2026-12-22T06:31:32+00:00",
+   "updated_at": "2026-12-22T06:31:32+00:00",
+   "name": "Automated patching and privileged access management",
+   "business_unit_id": "f4bf8e53-d2e3-468c-8f0b-b446119d444c",
+   "description": "Patches within 72 hours; no standing admin rights",
+   "control_type": "PREVENTIVE",
+   "implementation_status": "PLANNED",
+   "effectiveness_rating": null,
+   "owner_id": "706f90f6-ce95-44c8-92ac-1532972724b1",
+   "risk_ids": [],
+   "implementation_cost": 180000,
+   "annual_cost": 70000,
+   "lifetime_years": 3.0,
+   "frequency_reduction": null,
+   "impact_reduction": null,
+   "driver_id": "0b7aacae-dd0d-40e1-bbeb-94ec3eeafff4",
+   "driver_reduction": 0.35,
+   "iso_refs": [],
+   "failure_rate": null,
+   "detection_hours": null,
+   "response_hours": null,
+   "event_ids": [],
+   "in_place": null,
+   "attack_mitigation_ids": [
+    "M1051",
+    "M1026"
+   ],
+   "technique_ids": [
+    "T1133"
+   ],
+   "built_in": {},
+   "horizon_from_year": null,
+   "stops_exposure": false,
+   "exposure_confidentiality_years": null
+  },
+  {
+   "id": "ec0f2089-add7-47f6-b15b-f29f6944b71b",
+   "created_at": "2026-12-22T06:31:32+00:00",
+   "updated_at": "2026-12-22T06:31:32+00:00",
+   "name": "EDR on all endpoints",
+   "business_unit_id": "f4bf8e53-d2e3-468c-8f0b-b446119d444c",
+   "description": null,
+   "control_type": "PREVENTIVE",
+   "implementation_status": "IMPLEMENTED",
+   "effectiveness_rating": 4,
+   "owner_id": "706f90f6-ce95-44c8-92ac-1532972724b1",
+   "risk_ids": [
+    "5d7690c7-016f-4d14-8921-0ed0cea7f9ed"
+   ],
+   "implementation_cost": 150000,
+   "annual_cost": 90000,
+   "lifetime_years": 3.0,
+   "frequency_reduction": 0.6,
+   "impact_reduction": null,
+   "driver_id": null,
+   "driver_reduction": null,
+   "iso_refs": [
+    "A.8.7"
+   ],
+   "failure_rate": null,
+   "detection_hours": null,
+   "response_hours": null,
+   "event_ids": [],
+   "in_place": null,
+   "attack_mitigation_ids": [
+    "M1040"
+   ],
+   "technique_ids": [
+    "T1486"
+   ],
+   "built_in": {},
+   "horizon_from_year": null,
+   "stops_exposure": false,
+   "exposure_confidentiality_years": null
+  },
+  {
+   "id": "0ff226dc-9180-476e-ad3c-d6f298932ec5",
+   "created_at": "2026-12-22T06:31:32+00:00",
+   "updated_at": "2026-12-22T06:31:32+00:00",
+   "name": "Offline backups",
+   "business_unit_id": "f4bf8e53-d2e3-468c-8f0b-b446119d444c",
+   "description": null,
+   "control_type": "CORRECTIVE",
+   "implementation_status": "IMPLEMENTED",
+   "effectiveness_rating": 4,
+   "owner_id": "706f90f6-ce95-44c8-92ac-1532972724b1",
+   "risk_ids": [
+    "5d7690c7-016f-4d14-8921-0ed0cea7f9ed"
+   ],
+   "implementation_cost": 80000,
+   "annual_cost": 40000,
+   "lifetime_years": 3.0,
+   "frequency_reduction": null,
+   "impact_reduction": 0.5,
+   "driver_id": null,
+   "driver_reduction": null,
+   "iso_refs": [
+    "A.8.13"
+   ],
+   "failure_rate": null,
+   "detection_hours": null,
+   "response_hours": null,
+   "event_ids": [],
+   "in_place": null,
+   "attack_mitigation_ids": [
+    "M1053"
+   ],
+   "technique_ids": [
+    "T1490"
+   ],
+   "built_in": {},
+   "horizon_from_year": null,
+   "stops_exposure": false,
+   "exposure_confidentiality_years": null
+  },
+  {
+   "id": "1f8e3fba-a73b-4452-b423-c438e70f0c18",
+   "created_at": "2026-12-22T06:31:32+00:00",
+   "updated_at": "2026-12-22T06:31:32+00:00",
+   "name": "Annual penetration test",
+   "business_unit_id": "33224bc2-1fae-46a7-920f-d5e8912b7dff",
+   "description": null,
+   "control_type": "DETECTIVE",
+   "implementation_status": "IMPLEMENTED",
+   "effectiveness_rating": 3,
+   "owner_id": "ec53ca63-eadd-478a-ae72-71bd5245be14",
+   "risk_ids": [
+    "84d19de4-e9be-42b6-8ca6-f00b6b3f70e5"
+   ],
+   "implementation_cost": null,
+   "annual_cost": 60000,
+   "lifetime_years": 3.0,
+   "frequency_reduction": 0.3,
+   "impact_reduction": null,
+   "driver_id": null,
+   "driver_reduction": null,
+   "iso_refs": [
+    "A.8.8"
+   ],
+   "failure_rate": null,
+   "detection_hours": null,
+   "response_hours": null,
+   "event_ids": [],
+   "in_place": null,
+   "attack_mitigation_ids": [
+    "M1016"
+   ],
+   "technique_ids": [],
+   "built_in": {},
+   "horizon_from_year": null,
+   "stops_exposure": false,
+   "exposure_confidentiality_years": null
+  },
+  {
+   "id": "cadb65cb-20ee-4a35-83dc-aa3f32c0ee9b",
+   "created_at": "2026-12-22T06:31:32+00:00",
+   "updated_at": "2026-12-22T06:31:32+00:00",
+   "name": "Web application firewall",
+   "business_unit_id": "33224bc2-1fae-46a7-920f-d5e8912b7dff",
+   "description": null,
+   "control_type": "PREVENTIVE",
+   "implementation_status": "IN_PROGRESS",
+   "effectiveness_rating": null,
+   "owner_id": "ec53ca63-eadd-478a-ae72-71bd5245be14",
+   "risk_ids": [
+    "84d19de4-e9be-42b6-8ca6-f00b6b3f70e5"
+   ],
+   "implementation_cost": 60000,
+   "annual_cost": 25000,
+   "lifetime_years": 3.0,
+   "frequency_reduction": 0.4,
+   "impact_reduction": null,
+   "driver_id": null,
+   "driver_reduction": null,
+   "iso_refs": [],
+   "failure_rate": null,
+   "detection_hours": null,
+   "response_hours": null,
+   "event_ids": [],
+   "in_place": 0.5,
+   "attack_mitigation_ids": [
+    "M1050"
+   ],
+   "technique_ids": [
+    "T1190"
+   ],
+   "built_in": {},
+   "horizon_from_year": null,
+   "stops_exposure": false,
+   "exposure_confidentiality_years": null
+  },
+  {
+   "id": "0ab5e9f9-ae97-4801-9d31-69f0f1991847",
+   "created_at": "2026-12-22T06:31:32+00:00",
+   "updated_at": "2026-12-22T06:31:32+00:00",
+   "name": "Four-eyes approval of payments",
+   "business_unit_id": "7ad9b041-2a72-441a-91cb-59eedcef18ac",
+   "description": null,
+   "control_type": "PREVENTIVE",
+   "implementation_status": "IMPLEMENTED",
+   "effectiveness_rating": 3,
+   "owner_id": "e40e6167-7127-4e0b-9097-6668251c3bf3",
+   "risk_ids": [
+    "fa3bf0b4-0e71-4b0e-a633-6c5f418dfd45"
+   ],
+   "implementation_cost": null,
+   "annual_cost": 25000,
+   "lifetime_years": 3.0,
+   "frequency_reduction": 0.5,
+   "impact_reduction": null,
+   "driver_id": null,
+   "driver_reduction": null,
+   "iso_refs": [],
+   "failure_rate": null,
+   "detection_hours": null,
+   "response_hours": null,
+   "event_ids": [],
+   "in_place": null,
+   "attack_mitigation_ids": [],
+   "technique_ids": [],
+   "built_in": {},
+   "horizon_from_year": null,
+   "stops_exposure": false,
+   "exposure_confidentiality_years": null
+  },
+  {
+   "id": "d405c6a8-a62c-4b72-9a7d-9a537efbc099",
+   "created_at": "2026-12-22T06:31:32+00:00",
+   "updated_at": "2026-12-22T06:31:32+00:00",
+   "name": "Database high-availability cluster",
+   "business_unit_id": "f4bf8e53-d2e3-468c-8f0b-b446119d444c",
+   "description": "Fail-over within minutes instead of hours",
+   "control_type": "CORRECTIVE",
+   "implementation_status": "PLANNED",
+   "effectiveness_rating": null,
+   "owner_id": "706f90f6-ce95-44c8-92ac-1532972724b1",
+   "risk_ids": [
+    "429db2d1-1ac0-496b-befc-fdc96ca67399"
+   ],
+   "implementation_cost": 250000,
+   "annual_cost": 60000,
+   "lifetime_years": 3.0,
+   "frequency_reduction": null,
+   "impact_reduction": 0.6,
+   "driver_id": null,
+   "driver_reduction": null,
+   "iso_refs": [],
+   "failure_rate": null,
+   "detection_hours": null,
+   "response_hours": null,
+   "event_ids": [],
+   "in_place": null,
+   "attack_mitigation_ids": [],
+   "technique_ids": [],
+   "built_in": {},
+   "horizon_from_year": null,
+   "stops_exposure": false,
+   "exposure_confidentiality_years": null
+  },
+  {
+   "id": "984f772d-7d96-422a-a743-0130b2cb1522",
+   "created_at": "2026-12-22T06:31:32+00:00",
+   "updated_at": "2026-12-22T06:31:32+00:00",
+   "name": "Second hosting provider",
+   "business_unit_id": "f4bf8e53-d2e3-468c-8f0b-b446119d444c",
+   "description": "Also the exit plan DORA asks for",
+   "control_type": "CORRECTIVE",
+   "implementation_status": "PLANNED",
+   "effectiveness_rating": null,
+   "owner_id": "706f90f6-ce95-44c8-92ac-1532972724b1",
+   "risk_ids": [
+    "429db2d1-1ac0-496b-befc-fdc96ca67399"
+   ],
+   "implementation_cost": 400000,
+   "annual_cost": 120000,
+   "lifetime_years": 3.0,
+   "frequency_reduction": 0.3,
+   "impact_reduction": 0.3,
+   "driver_id": null,
+   "driver_reduction": null,
+   "iso_refs": [],
+   "failure_rate": null,
+   "detection_hours": null,
+   "response_hours": null,
+   "event_ids": [],
+   "in_place": null,
+   "attack_mitigation_ids": [],
+   "technique_ids": [],
+   "built_in": {},
+   "horizon_from_year": null,
+   "stops_exposure": false,
+   "exposure_confidentiality_years": null
+  },
+  {
+   "id": "7c734842-051c-442f-bcf8-1bb18531b145",
+   "created_at": "2026-12-22T06:31:32+00:00",
+   "updated_at": "2026-12-22T06:31:32+00:00",
+   "name": "Call-back verification of new payees",
+   "business_unit_id": "7ad9b041-2a72-441a-91cb-59eedcef18ac",
+   "description": null,
+   "control_type": "PREVENTIVE",
+   "implementation_status": "PLANNED",
+   "effectiveness_rating": null,
+   "owner_id": "e40e6167-7127-4e0b-9097-6668251c3bf3",
+   "risk_ids": [
+    "fa3bf0b4-0e71-4b0e-a633-6c5f418dfd45"
+   ],
+   "implementation_cost": 20000,
+   "annual_cost": 15000,
+   "lifetime_years": 3.0,
+   "frequency_reduction": 0.6,
+   "impact_reduction": null,
+   "driver_id": null,
+   "driver_reduction": null,
+   "iso_refs": [],
+   "failure_rate": null,
+   "detection_hours": null,
+   "response_hours": null,
+   "event_ids": [],
+   "in_place": null,
+   "attack_mitigation_ids": [],
+   "technique_ids": [
+    "T1534"
+   ],
+   "built_in": {},
+   "horizon_from_year": null,
+   "stops_exposure": false,
+   "exposure_confidentiality_years": null
+  },
+  {
+   "id": "088f63fd-8897-4094-8b99-e18ace94b92c",
+   "created_at": "2026-12-22T06:31:32+00:00",
+   "updated_at": "2026-12-22T06:31:32+00:00",
+   "name": "Phishing awareness training",
+   "business_unit_id": "b5c1f598-e508-4e69-9718-c0a05842f3b4",
+   "description": null,
+   "control_type": "DIRECTIVE",
+   "implementation_status": "PLANNED",
+   "effectiveness_rating": null,
+   "owner_id": "9f3cd2b0-8ea1-4915-b9e0-1ff81ac56146",
+   "risk_ids": [
+    "5d7690c7-016f-4d14-8921-0ed0cea7f9ed",
+    "84d19de4-e9be-42b6-8ca6-f00b6b3f70e5"
+   ],
+   "implementation_cost": 10000,
+   "annual_cost": 30000,
+   "lifetime_years": 3.0,
+   "frequency_reduction": 0.25,
+   "impact_reduction": null,
+   "driver_id": null,
+   "driver_reduction": null,
+   "iso_refs": [],
+   "failure_rate": null,
+   "detection_hours": null,
+   "response_hours": null,
+   "event_ids": [],
+   "in_place": null,
+   "attack_mitigation_ids": [
+    "M1017"
+   ],
+   "technique_ids": [
+    "T1566"
+   ],
+   "built_in": {},
+   "horizon_from_year": null,
+   "stops_exposure": false,
+   "exposure_confidentiality_years": null
+  }
+ ],
+ "control_events": [
+  {
+   "id": "b7da64c5-7794-4038-b639-3db8d1baa6df",
+   "created_at": "2026-12-22T06:31:32+00:00",
+   "updated_at": "2026-12-22T06:31:32+00:00",
+   "control_id": "ec0f2089-add7-47f6-b15b-f29f6944b71b",
+   "date": "2026-09-15",
+   "event_type": "TEST",
+   "status": "PASSED",
+   "description": "Quarterly EDR coverage check: 99.6% of endpoints"
+  },
+  {
+   "id": "12f498e4-3e66-431f-889a-dce5181a9068",
+   "created_at": "2026-12-22T06:31:32+00:00",
+   "updated_at": "2026-12-22T06:31:32+00:00",
+   "control_id": "0ff226dc-9180-476e-ad3c-d6f298932ec5",
+   "date": "2026-10-02",
+   "event_type": "TEST",
+   "status": "PARTIAL",
+   "description": "Restore test succeeded, but took 30 hours (target 24)"
+  },
+  {
+   "id": "772bf3dd-c8cd-4a11-b2d5-0e13be9186a0",
+   "created_at": "2026-12-22T06:31:32+00:00",
+   "updated_at": "2026-12-22T06:31:32+00:00",
+   "control_id": "1f8e3fba-a73b-4452-b423-c438e70f0c18",
+   "date": "2026-06-20",
+   "event_type": "AUDIT",
+   "status": "PASSED",
+   "description": "External penetration test, no critical findings"
+  },
+  {
+   "id": "0a799f8e-23de-448f-b7aa-fdda4195ed19",
+   "created_at": "2026-12-22T06:31:32+00:00",
+   "updated_at": "2026-12-22T06:31:32+00:00",
+   "control_id": "0ab5e9f9-ae97-4801-9d31-69f0f1991847",
+   "date": "2026-08-11",
+   "event_type": "REVIEW",
+   "status": "FAILED",
+   "description": "3 of 40 sampled payments approved by one person only"
+  }
+ ],
+ "findings": [
+  {
+   "id": "8adf792a-0dc2-45e2-9688-e7a267f90097",
+   "created_at": "2026-12-22T06:31:32+00:00",
+   "updated_at": "2026-12-22T06:31:32+00:00",
+   "title": "Critical patches not installed within the policy's 14 days",
+   "found_at": "2025-04-10",
+   "source_type": "ISAE3402",
+   "severity": "HIGH",
+   "status": "CLOSED",
+   "due_at": "2025-07-01",
+   "closed_at": "2025-06-20",
+   "reference": "ISAE-2024-02",
+   "iso_control": "A.8.8",
+   "control_id": null,
+   "business_unit_id": null,
+   "supplier_id": null,
+   "owner_id": null,
+   "description": null,
+   "import_file_id": null,
+   "report_name": null,
+   "report_year": null,
+   "service_id": null,
+   "customer_id": null,
+   "auditor_contact": null
+  },
+  {
+   "id": "b09f2cba-26c8-41a7-81cc-b5626f9cf253",
+   "created_at": "2026-12-22T06:31:32+00:00",
+   "updated_at": "2026-12-22T06:31:32+00:00",
+   "title": "Critical patches not installed within the policy's 14 days",
+   "found_at": "2026-03-15",
+   "source_type": "ISAE3402",
+   "severity": "HIGH",
+   "status": "OPEN",
+   "due_at": "2026-06-30",
+   "closed_at": null,
+   "reference": "ISAE-2025-01",
+   "iso_control": "A.8.8",
+   "control_id": null,
+   "business_unit_id": null,
+   "supplier_id": null,
+   "owner_id": null,
+   "description": null,
+   "import_file_id": null,
+   "report_name": null,
+   "report_year": null,
+   "service_id": null,
+   "customer_id": null,
+   "auditor_contact": null
+  },
+  {
+   "id": "e91ab230-08ac-4a0e-b0ad-5fff156ac736",
+   "created_at": "2026-12-22T06:31:32+00:00",
+   "updated_at": "2026-12-22T06:31:32+00:00",
+   "title": "Restore tests are not documented",
+   "found_at": "2026-03-15",
+   "source_type": "ISAE3402",
+   "severity": "MEDIUM",
+   "status": "CLOSED",
+   "due_at": "2026-09-30",
+   "closed_at": "2026-10-02",
+   "reference": "ISAE-2025-02",
+   "iso_control": "A.8.13",
+   "control_id": null,
+   "business_unit_id": null,
+   "supplier_id": null,
+   "owner_id": null,
+   "description": null,
+   "import_file_id": null,
+   "report_name": null,
+   "report_year": null,
+   "service_id": null,
+   "customer_id": null,
+   "auditor_contact": null
+  },
+  {
+   "id": "f5615397-60fe-4213-a84e-9d589a2d542b",
+   "created_at": "2026-12-22T06:31:32+00:00",
+   "updated_at": "2026-12-22T06:31:32+00:00",
+   "title": "Outdated TLS configuration on the customer portal",
+   "found_at": "2026-06-20",
+   "source_type": "PENTEST",
+   "severity": "HIGH",
+   "status": "IN_PROGRESS",
+   "due_at": "2026-12-31",
+   "closed_at": null,
+   "reference": "PT-2026-04",
+   "iso_control": "A.8.24",
+   "control_id": null,
+   "business_unit_id": null,
+   "supplier_id": null,
+   "owner_id": null,
+   "description": null,
+   "import_file_id": null,
+   "report_name": null,
+   "report_year": null,
+   "service_id": null,
+   "customer_id": null,
+   "auditor_contact": null
+  },
+  {
+   "id": "65c49c23-c0f1-4542-8322-853e66dd1687",
+   "created_at": "2026-12-22T06:31:32+00:00",
+   "updated_at": "2026-12-22T06:31:32+00:00",
+   "title": "Shared admin account on the payment server",
+   "found_at": "2026-06-20",
+   "source_type": "PENTEST",
+   "severity": "CRITICAL",
+   "status": "OPEN",
+   "due_at": "2026-08-31",
+   "closed_at": null,
+   "reference": "PT-2026-01",
+   "iso_control": "A.5.16",
+   "control_id": null,
+   "business_unit_id": null,
+   "supplier_id": null,
+   "owner_id": null,
+   "description": null,
+   "import_file_id": null,
+   "report_name": null,
+   "report_year": null,
+   "service_id": null,
+   "customer_id": null,
+   "auditor_contact": null
+  }
+ ],
+ "assurance_reports": [
+  {
+   "id": "11111111-2222-4333-8444-555555555555",
+   "name": "ISAE 3402 type 2 2025 (invented)",
+   "supplier_id": "9f08584d-453a-4ef7-a2f4-5db6ed3146c3",
+   "service_ids": [],
+   "standard": "ISAE 3402",
+   "report_type": "2",
+   "criteria": [],
+   "period_start": "2025-01-01",
+   "period_end": "2025-12-31",
+   "issued_on": "2026-02-15",
+   "bridge_letter_until": null,
+   "auditor": "Example Audit P/S",
+   "opinion": "qualified",
+   "subservice_method": "carve-out",
+   "subservice_supplier_ids": [],
+   "subservice_organisations": [
+    "Example Datacentre ApS"
+   ],
+   "status": "final",
+   "controls": [
+    {
+     "reference": "C.4",
+     "control": "Backups are restored quarterly",
+     "sample": 4,
+     "deviation": "1 restore not documented"
+    }
+   ],
+   "cuecs": [
+    {
+     "text": "The customer reviews access quarterly.",
+     "control_ids": []
+    }
+   ],
+   "import_file_id": null,
+   "created_at": "2026-02-20T10:00:00+00:00",
+   "updated_at": "2026-02-20T10:00:00+00:00"
+  }
+ ]
+}
