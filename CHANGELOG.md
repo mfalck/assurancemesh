@@ -17,6 +17,11 @@
   conclusions, what needs attention, findings, assurance reports and evidence.
 - Controls from an Excel workbook (`assurancemesh control import`, and in the desktop program): first what each row would
   become, then all or none. Nothing is concluded from the workbook.
+- Findings from an Excel workbook (`assurancemesh finding import`, and in the desktop program). What a list says is
+  closed is stored as remedied until someone names the evidence.
+- Assurance reports from PDF (`assurancemesh report read` and `report import`, and "From PDF…" in the desktop program; the
+  `pdf` extra): a draft that a person corrects before it is stored, with a finding for each exception.
+- `assurancemesh finding list` and `report list`.
 - Controls with versions and version-aware framework references; implementations for a service, system or
   supplier (references to ContractMesh).
 - Tests with method, period, population, sample and exceptions; assessments of design, implementation and

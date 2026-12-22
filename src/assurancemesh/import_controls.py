@@ -10,25 +10,20 @@ What the sheet does not say clearly is not guessed. Nothing is concluded about a
 one is implemented or effective is not read, and is named with the other columns that were not.
 """
 
-import datetime as dt
-import hashlib
 import re
-from dataclasses import dataclass, field
-from pathlib import PurePath
-from typing import Any, Dict, Iterator, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from coremesh import sql as audit_sql
 from coremesh.errors import ValidationError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import models, xlsx
+from . import models, sheets
 from .models import Control, ControlVersion
 from .service import AssuranceMesh
+from .sheets import MAX_BYTES, Item, Row, Sheet, code_of, headers, text_of, title_from
 
-MAX_BYTES = 20_000_000
-MAX_ROWS = 10_000
-MAX_HEADER_ROW = 30
+__all__ = ["FIELDS", "MAX_BYTES", "Item", "Row", "Sheet", "apply", "headers", "plan", "read"]
 
 FIELDS = ("key", "title", "description", "objective", "kind", "frequency", "automated", "owner", "references", "notes")
 # Headers that are recognised, compared without case, spaces and punctuation; the first match wins.
@@ -68,191 +63,39 @@ WORDS: Dict[str, Dict[str, Any]] = {"kind": KINDS, "frequency": FREQUENCIES, "au
 CHANGEABLE = ("title", "kind", "frequency", "automated", "owner", "framework_refs", "notes")
 
 
-def _key(text: Any) -> str:
-    return re.sub(r"[^a-z0-9æøå]+", " ", str(text if text is not None else "").lower()).strip()
-
-
-@dataclass
-class Row:
-    number: int                                       # in the sheet, as Excel shows it
-    values: Dict[str, Any] = field(default_factory=dict)
-    problems: List[str] = field(default_factory=list)       # why it cannot be used
-    warnings: List[str] = field(default_factory=list)       # what a person should look at
-
-
-@dataclass
-class Sheet:
-    filename: str
-    sha256: str
-    name: str
-    header_row: int
-    columns: Dict[str, str]                           # field -> the header it was read from
-    unused: List[str]                                 # the headers nothing was read from
-    rows: List[Row]
-
-
-@dataclass
-class Item:
-    """What one row would become. action: create | change | same | skip | error."""
-    row: int
-    action: str
-    key: str = ""
-    title: str = ""
-    fields: Dict[str, Any] = field(default_factory=dict)
-    changes: Dict[str, Tuple[Any, Any]] = field(default_factory=dict)      # field -> (here, in the sheet)
-    problems: List[str] = field(default_factory=list)
-    warnings: List[str] = field(default_factory=list)
-
-
-# -- reading ------------------------------------------------------------------------------------------------
-
-def _open(content: bytes) -> Any:
-    if len(content) > MAX_BYTES:
-        raise ValidationError(f"The workbook is larger than {MAX_BYTES // 1_000_000} MB.")
-    return xlsx.open_workbook(content)
-
-
-def read(content: bytes, filename: str = "", sheet: Optional[str] = None,
-         columns: Optional[Dict[str, str]] = None) -> Sheet:
-    """The named sheet, or the one with the most controls. `columns` names the header of a field by hand; an empty
-    header leaves the field out."""
-    columns = dict(columns or {})
-    unknown = set(columns) - set(FIELDS)
-    if unknown:
-        raise ValidationError(f"Unknown column fields: {', '.join(sorted(unknown))}. Use {', '.join(FIELDS)}.")
-    try:
-        book = _open(content)
-        names = [w.title for w in book.worksheets]
-        if sheet and sheet not in names:
-            raise ValidationError(f"There is no sheet called {sheet!r}; the workbook has {', '.join(names)}.")
-        found = [s for n in ([sheet] if sheet else names) if (s := _read_sheet(book[n], columns)) is not None]
-    except ValidationError:
-        raise
-    except ValueError as e:
-        raise ValidationError(f"The workbook could not be used: {e}") from e
-    if not found:
-        raise ValidationError("No sheet has a header row with the control's number and what it does. Name the "
-                              "columns by hand.")
-    best = max(found, key=lambda s: len(s.rows))
-    best.filename = PurePath(filename.replace("\\", "/")).name[:200]
-    best.sha256 = hashlib.sha256(content).hexdigest()
-    return best
-
-
-def headers(content: bytes) -> Dict[str, List[str]]:
-    """Each sheet with what may be its headers, for a person to choose from: the fullest of its first rows."""
-    try:
-        out = {}
-        for sheet in _open(content).worksheets:
-            best: List[str] = []
-            for _, cells in zip(range(MAX_HEADER_ROW), xlsx.rows(sheet), strict=False):
-                labels = list(dict.fromkeys(" ".join(str(c).split()) for c in cells if _filled(c)))
-                if len(labels) > len(best):
-                    best = labels
-            out[sheet.title] = best
-        return out
-    except ValidationError:
-        raise
-    except ValueError as e:
-        raise ValidationError(f"The workbook could not be used: {e}") from e
-
-
-def _find_columns(header: Sequence[Any], by_hand: Dict[str, str]) -> Dict[str, int]:
-    index: Dict[str, int] = {}
-    for i, h in enumerate(header):
-        k = _key(h)
-        if k:
-            index.setdefault(k, i)
-    found: Dict[str, int] = {}
-    for f in by_hand:                                      # what was named by hand is taken first
-        if _key(by_hand[f]) in index:
-            found[f] = index[_key(by_hand[f])]
-    for f in FIELDS:
-        if f not in by_hand:
-            at = next((index[_key(h)] for h in HEADERS[f] if _key(h) in index
-                       and index[_key(h)] not in found.values()), None)
-            if at is not None:
-                found[f] = at
-    if "description" not in found and "title" in found and "description" not in by_hand:
-        found["description"] = found.pop("title")          # one column of words: it is what the control does
-    return found
-
-
-def _read_sheet(sheet: Any, by_hand: Dict[str, str]) -> Optional[Sheet]:
-    rows = xlsx.rows(sheet)
-    for number, header in enumerate(rows, start=1):
-        if number > MAX_HEADER_ROW:
-            return None
-        cols = _find_columns(header, by_hand)
-        if "key" in cols and "description" in cols:
-            missing = [f"{f}={h!r}" for f, h in by_hand.items() if h.strip() and f not in cols]
-            if missing:
-                raise ValidationError(f"The sheet {sheet.title!r} has no column for {', '.join(missing)}.")
-            labels = [" ".join(str(h).split()) if h is not None else "" for h in header]
-            return Sheet("", "", sheet.title, number, {f: labels[i] for f, i in cols.items()},
-                         [h for i, h in enumerate(labels) if h and i not in cols.values()],
-                         list(_read_rows(rows, number, cols)))
-    return None
-
-
-def _read_rows(rows: Iterator[Tuple[Any, ...]], header_row: int, cols: Dict[str, int]) -> Iterator[Row]:
-    for number, cells in enumerate(rows, start=header_row + 1):
-        got = {f: cells[i] for f, i in cols.items() if i < len(cells) and _filled(cells[i])}
-        if not got:
-            continue
-        if number - header_row > MAX_ROWS:
-            raise ValidationError(f"The sheet has more than {MAX_ROWS:,} rows. Import it in parts.")
-        yield _row(number, got)
-
-
-def _filled(value: Any) -> bool:
-    return value is not None and str(value).strip() != ""
-
-
 def _row(number: int, got: Dict[str, Any]) -> Row:
     row = Row(number)
     for f, what in (("key", "number"), ("references", "reference")):
         if f in got:
-            text = _code(row, what, got[f])
+            text = code_of(row, what, got[f])
             if text:
                 row.values[f] = " ".join(text.split()) if f == "key" else _parts(text)
     for f in ("title", "description", "objective", "owner", "notes"):
         if f in got:
-            value = _text(got[f])
+            value = text_of(got[f])
             row.values[f] = " ".join(value.split()) if f in ("title", "owner") else value
     for f, words in WORDS.items():
         if f in got:
-            known = words.get(_key(got[f]))
-            if known is not None:
-                row.values[f] = known
-            else:
-                row.warnings.append(f"the {f} {_text(got[f])!r} is not known and is left out")
+            sheets.words(row, f, words, got[f])
     if "key" not in row.values and not row.problems:
         row.problems.append("it has no number")
-    for f, limit in LIMITS.items():
-        if len(row.values.get(f) or "") > limit:
-            row.problems.append(f"the {f} is longer than {limit:,} characters")
+    sheets.limit(row, LIMITS)
     return row
 
 
-def _text(value: Any) -> str:
-    if isinstance(value, float) and value.is_integer():
-        value = int(value)
-    if isinstance(value, dt.datetime) and value.time() == dt.time():
-        value = value.date()
-    return "\n".join(line.rstrip() for line in str(value).strip().splitlines())
+def _settle(found: Dict[str, int], by_hand: Dict[str, str]) -> None:
+    if "description" not in found and "title" in found and "description" not in by_hand:
+        found["description"] = found.pop("title")          # one column of words: it is what the control does
 
 
-def _code(row: Row, what: str, value: Any) -> str:
-    """A number or a reference as text, or "" when Excel has made it something else."""
-    if isinstance(value, (dt.date, dt.time)):
-        row.problems.append(f"Excel has made the {what} a date ({_text(value)}): format the column as text and "
-                            "write it again")
-        return ""
-    if isinstance(value, float) and not value.is_integer():
-        row.warnings.append(f"the {what} {value} is a number in Excel, which drops a last 0: 4.10 reads as 4.1. "
-                            "Format the column as text")
-    return _text(value)
+KIND = sheets.Kind(FIELDS, HEADERS, lambda found: "key" in found and "description" in found, _row,
+                   "No sheet has a header row with the control's number and what it does. Name the columns by hand.",
+                   _settle)
+
+
+def read(content: bytes, filename: str = "", sheet: Optional[str] = None,
+         columns: Optional[Dict[str, str]] = None) -> Sheet:
+    return sheets.read(KIND, content, filename, sheet, columns)
 
 
 def _parts(text: str) -> List[str]:
@@ -323,7 +166,7 @@ def _item(row: Row, here: Dict[str, Control], latest: Dict[str, ControlVersion],
     if len(same) > 1:
         item.problems.append(f"the number is used in rows {', '.join(map(str, same))}")
     if not v.get("title"):
-        item.title = _title_from(v["description"])
+        item.title = title_from(v["description"])
     item.fields = v
     found = here.get(item.key)
     if found is None:
@@ -339,14 +182,6 @@ def _item(row: Row, here: Dict[str, Control], latest: Dict[str, ControlVersion],
     if item.problems:
         item.action = "error"
     return item
-
-
-def _title_from(text: str, longest: int = 100) -> str:
-    """The first sentence or line, when the sheet has no title: cut between two words if it is long."""
-    first = re.split(r"(?<=[.;:!?])\s", text.splitlines()[0], maxsplit=1)[0].strip().rstrip(".:;") or text[:longest]
-    if len(first) <= longest:
-        return first
-    return first[:longest].rsplit(" ", 1)[0].rstrip(" ,;:") + " …"
 
 
 def _changes(found: Control, version: ControlVersion, v: Dict[str, Any]) -> Dict[str, Tuple[Any, Any]]:
@@ -377,10 +212,7 @@ def apply(am: AssuranceMesh, sheet: Sheet, *, framework: Optional[str] = None, u
     where = f"{sheet.filename or 'a workbook'}, sheet {sheet.name}"
     with am.write(f"{reason or 'Imported'} ({where})") as s:
         items = _plan(s, sheet, framework)
-        errors = [i for i in items if i.action == "error"]
-        if errors and not skip_errors:
-            raise ValidationError(f"{len(errors)} rows cannot be used, and nothing was written. The first is row "
-                                  f"{errors[0].row}: {'; '.join(errors[0].problems)}.")
+        sheets.refuse_errors(items, skip_errors)
         made = [i for i in items if i.action == "create"]
         for i in made:
             v = i.fields
