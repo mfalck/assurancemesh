@@ -558,7 +558,7 @@ class AttentionPage(Page):
             return self.am.overview(self.within.currentData()), names
         ok, found = guarded(self, read)
         self.board, self.names = found if ok else ({}, {})
-        b = self.board
+        b: Dict[str, Any] = self.board
         rows = [(key, name, late) for key, name, _, _, late in ATTENTION if b.get(key)]
         self.kinds.fill([[tr(name), len(b[key])] for key, name, _ in rows], [key for key, _, _ in rows],
                         {(i, 1): "bad" for i, (_, _, late) in enumerate(rows) if late})

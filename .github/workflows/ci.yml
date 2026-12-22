@@ -26,7 +26,6 @@ jobs:
       - run: python -m mypy
       - run: python -m pytest -q -rf
 
-  # Known vulnerabilities in the dependencies, as resolved today (OSV)
   # The desktop program, without a screen. The other jobs run without PySide6, and skip these tests.
   gui:
     runs-on: ubuntu-latest
