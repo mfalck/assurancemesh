@@ -5,9 +5,18 @@ keeps the controls, their implementations, the tests performed, assessments of e
 questions, findings, assurance reports (ISAE 3402, ISAE 3000, SOC, ISO 27001 certificates, penetration
 tests) and references to evidence.
 
-It is one of three programs that call each other over their APIs, with a shared library, CoreMesh:
-**ContractMesh** maps contractual requirements to these controls, and **RiskMesh** reads how well they
-work for its analysis. AssuranceMesh depends on neither: a test checks that it imports nothing of them.
+It is one of three programs that call each other over their APIs, with a shared library:
+
+| Program | Owns |
+|---|---|
+| [ContractMesh](https://github.com/mfalck/contractmesh) | contracts, requirements, compliance, gaps, activities, suppliers, services, customers |
+| **AssuranceMesh** | controls, their implementations, tests, assessments, findings and assurance reports |
+| [RiskMesh](https://github.com/mfalck/riskmesh) | risks, a control's effect on them, and the calculations |
+| [CoreMesh](https://github.com/mfalck/coremesh) (library) | audit chain, API tokens and roles, HTTP guards, correlation ids |
+
+ContractMesh maps contractual requirements to these controls, and RiskMesh reads the controls, their tests, findings
+and reports. AssuranceMesh works on its own and calls neither: a test checks that it imports nothing of them. How to run
+them together: [CoreMesh's guide](https://github.com/mfalck/coremesh/blob/main/docs/running-together.md).
 
 ## What it will not do for you
 
@@ -39,12 +48,17 @@ py -m assurancemesh.cli serve                         # http://127.0.0.1:8200/ap
 
 The database is `assurancemesh.db` here (`ASSURANCEMESH_DB` for another, or PostgreSQL).
 
+There is no desktop program. The command line adds and lists controls; implementations, tests, assessments, findings and
+reports are recorded over the API. Reports are not read from PDF, nor findings from Excel: RiskMesh can do both, but
+does not store them once AssuranceMesh owns them.
+
 ## What other programs read
 
 | Route | Gives |
 |---|---|
 | `GET /api/v1/controls/{id}/status` | the latest conclusion per dimension, with who and when, whether it was on the current description, failed tests since, the tests performed with their exceptions, and open findings by severity |
-| `GET /api/v1/controls/status?changed_since=` | the same for each control changed since then |
+| `GET /api/v1/controls/status` | the same for every control, or with `?changed_since=` for those changed since then. ContractMesh reads this |
+| `GET /api/v1/controls`, `/controls/{id}`, `/findings`, `/reports` | the controls with their versions, implementations and tests, the findings and the assurance reports. RiskMesh reads these (`riskmesh sync`) |
 
 The exception rate is the exceptions over the items tested, and is `null` when no items were counted:
 RiskMesh decides what it means for a risk.
