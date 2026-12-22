@@ -1,0 +1,450 @@
+"""The forms: a control and its descriptions, implementations, tests, assessments, findings, reports and evidence.
+What a person concludes is never filled in for them."""
+
+from typing import Any, Dict, Iterable, List, Optional
+
+from PySide6.QtWidgets import QCheckBox, QComboBox, QLineEdit, QWidget
+
+from ..service import AssuranceMesh
+from .i18n import tr
+from .widgets import (
+    ACCEPTANCE,
+    CONCLUSION,
+    CONTROL_STATE,
+    DIMENSION,
+    EVIDENCE,
+    FINDING_STATE,
+    FREQUENCY,
+    IMPLEMENTATION_STATE,
+    KIND,
+    METHOD,
+    OPINION,
+    REPORT_KIND,
+    REPORT_TYPE,
+    RESULT,
+    SEVERITY,
+    SOURCE,
+    STATEMENT,
+    Form,
+    Ticks,
+    button,
+    day_of,
+    lines_of,
+    natural,
+    number_of,
+    words_of,
+)
+
+
+def me(am: AssuranceMesh) -> str:
+    return am.caller.actor or am.local_actor
+
+
+def reference_text(refs: Optional[Iterable[Dict[str, Any]]]) -> str:
+    return "\n".join(f"{r['framework']}:{r['version']}:{r['ref']}" for r in refs or [])
+
+
+def references(lines: List[str]) -> List[Dict[str, str]]:
+    """As on the command line: ISO/IEC 27001:2022:A.8.13. The service refuses one with a part missing."""
+    out = []
+    for line in lines:
+        rest, _, ref = line.rpartition(":")
+        framework, _, version = rest.rpartition(":")
+        out.append({"framework": framework.strip(), "version": version.strip(), "ref": ref.strip()})
+    return out
+
+
+def changed(obj: Any, fields: Dict[str, Any]) -> Dict[str, Any]:
+    return {k: v for k, v in fields.items() if v != getattr(obj, k)}
+
+
+class ControlForm(Form):
+    """A new control, or what is recorded about one. What it does is changed with DescriptionForm."""
+
+    def __init__(self, parent: Optional[QWidget], am: AssuranceMesh, control: Any = None):
+        c = self.control = control
+        super().__init__(parent, tr("Edit {key}", key=c.key) if c else tr("New control"))
+        self.am = am
+        if c is None:
+            self.key = self.line(tr("Number"), None, tr("e.g. CTL-BACKUP-01"))
+        self.title = self.line(tr("Title"), c.title if c else None)
+        if c is None:
+            self.description = self.words(tr("What it does"), None,
+                                          tr("who does what, when, and what shows it was done"))
+            self.objective = self.line(tr("Objective"))
+        self.kind = self.pick(tr("Kind"), KIND, c.kind if c else "PREVENTIVE")
+        self.frequency = self.pick(tr("How often"), FREQUENCY, c.frequency if c else None, tr("Not stated"))
+        self.automated = QCheckBox(tr("It runs without a person"))
+        self.automated.setChecked(bool(c and c.automated))
+        self.form.addRow("", self.automated)
+        self.owner = self.line(tr("Owner"), c.owner if c else None)
+        self.refs = self.words(tr("Framework references"), reference_text(c.framework_refs if c else None),
+                               tr("one on each line, e.g. ISO/IEC 27001:2022:A.8.13"), 60)
+        if c is not None:
+            self.state = self.pick(tr("State"), CONTROL_STATE, c.state)
+        self.notes = self.words(tr("Notes"), c.notes if c else None, height=60)
+
+    def save(self) -> Any:
+        c = self.control
+        fields = {"title": words_of(self.title) or "", "kind": self.kind.currentData(),
+                  "frequency": self.frequency.currentData(), "automated": self.automated.isChecked(),
+                  "owner": words_of(self.owner), "framework_refs": references(lines_of(self.refs)),
+                  "notes": words_of(self.notes)}
+        if c is None:
+            return self.am.create_control(words_of(self.key) or "", fields.pop("title"),
+                                          words_of(self.description) or "", words_of(self.objective), **fields)
+        new = changed(c, {**fields, "state": self.state.currentData()})
+        return self.am.update_control(c.id, **new) if new else c
+
+
+class DescriptionForm(Form):
+    def __init__(self, parent: Optional[QWidget], am: AssuranceMesh, control: Any, version: Any):
+        super().__init__(parent, tr("New description of {key}", key=control.key), tr(
+            "The earlier description is kept. What was concluded on it stays, and is shown as concluded on an earlier "
+            "version."))
+        self.am, self.control, self.version = am, control, version
+        self.description = self.words(tr("What it does"), version.description, height=160)
+        self.objective = self.line(tr("Objective"), version.objective)
+        self.reason = self.line(tr("Why it changed"))
+
+    def save(self) -> Any:
+        text, objective = words_of(self.description) or "", words_of(self.objective)
+        if text == self.version.description and objective == self.version.objective:
+            raise ValueError(tr("The description is the same as before."))
+        return self.am.revise_control(self.control.id, text, words_of(self.reason) or "", objective)
+
+
+class ImplementationForm(Form):
+    """Where the control is in place. The first list chooses a new one or one there is."""
+
+    def __init__(self, parent: Optional[QWidget], am: AssuranceMesh, control: Any, implementations: List[Any]):
+        super().__init__(parent, tr("Where {key} is in place", key=control.key), tr(
+            "That it is implemented somewhere does not say that it works: that is a conclusion of its own."))
+        self.am, self.control = am, control
+        self.known = {i.id: i for i in implementations}
+        self.which = QComboBox()
+        self.which.addItem(tr("A new place"), None)
+        for i in implementations:
+            self.which.addItem(i.scope, i.id)
+        self.form.addRow(tr("Change"), self.which)
+        self.scope = self.line(tr("Where"), None, tr("e.g. a service, a system or a supplier"))
+        self.state = self.pick(tr("State"), IMPLEMENTATION_STATE)
+        self.on = self.line(tr("Implemented on"), None, tr("a date, e.g. 2026-03-31"))
+        self.environment = self.line(tr("Environment"), None, tr("e.g. Production"))
+        self.function = self.line(tr("Function"))
+        self.owner = self.line(tr("Owner"))
+        self.operator = self.line(tr("Performed by"))
+        self.assessor = self.line(tr("Assessed by"))
+        self.description = self.words(tr("How"), height=60)
+        self.which.currentIndexChanged.connect(self.show_chosen)
+
+    def _fields(self) -> Dict[str, Any]:
+        return {"scope": self.scope, "implemented_on": self.on, "environment": self.environment,
+                "function": self.function, "owner": self.owner, "operator": self.operator, "assessor": self.assessor,
+                "description": self.description}
+
+    def show_chosen(self, *_: Any) -> None:
+        i = self.known.get(self.which.currentData())
+        for name, field in self._fields().items():
+            value = getattr(i, name) if i else None
+            text = "" if value is None else str(value)
+            if isinstance(field, QLineEdit):
+                field.setText(text)
+            else:
+                field.setPlainText(text)
+        self.state.setCurrentIndex(self.state.findData(i.state if i else "PLANNED"))
+
+    def save(self) -> Any:
+        fields: Dict[str, Any] = {name: words_of(field) for name, field in self._fields().items()}
+        fields.update(scope=fields["scope"] or "", implemented_on=day_of(self.on, tr("Implemented on")),
+                      state=self.state.currentData())
+        i = self.known.get(self.which.currentData())
+        if i is None:
+            return self.am.add_implementation(self.control.id, fields.pop("scope"), **fields)
+        new = changed(i, fields)
+        return self.am.update_implementation(i.id, **new) if new else i
+
+
+class _OfControl(Form):
+    """What tests and assessments share: the dimension, the implementation, and evidence to tick."""
+    am: AssuranceMesh
+    control: Any
+    evidence: Ticks
+
+    def _where(self, implementations: List[Any]) -> None:
+        self.implementation = QComboBox()
+        self.implementation.addItem(tr("The control as a whole"), None)
+        for i in implementations:
+            self.implementation.addItem(i.scope, i.id)
+        self.form.addRow(tr("Where"), self.implementation)
+
+    def _offer_evidence(self, name: str) -> None:
+        self.evidence = Ticks()
+        self.form.addRow(name, self.evidence)
+        self.form.addRow("", button(tr("Register evidence…"), self.register))
+        offer_evidence(self.am, self.evidence, self.control.id)
+
+    def register(self) -> None:
+        form = EvidenceForm(self, self.am, [self.control.id])
+        if form.exec():
+            self.evidence.offer(form.result_value.title, form.result_value.id, ticked=True)
+
+
+def offer_evidence(am: AssuranceMesh, ticks: Ticks, control_id: Optional[str]) -> None:
+    """The control's evidence, and what is not linked to any control. Nothing is ticked."""
+    for e in am.evidence():
+        if control_id is None or not e.control_ids or control_id in e.control_ids:
+            ticks.offer(f"{e.title} ({tr(EVIDENCE[am.evidence_state(e)])})", e.id)
+
+
+class TestForm(_OfControl):
+    __test__ = False                          # not a test of pytest's
+
+    def __init__(self, parent: Optional[QWidget], am: AssuranceMesh, control: Any, implementations: List[Any]):
+        super().__init__(parent, tr("Test of {key}", key=control.key), tr(
+            "A test is not changed afterwards, and changes no conclusion: that is for you to assess."))
+        self.am, self.control = am, control
+        self.dimension = self.pick(tr("What was tested"), DIMENSION, "OPERATING_EFFECTIVENESS")
+        self._where(implementations)
+        self.method = self.pick(tr("Method"), METHOD, "INSPECTION")
+        self.outcome = self.pick(tr("Result"), RESULT, everything=tr("Not chosen"))
+        self.on = self.line(tr("Performed on"), None, tr("empty for today"))
+        self.by = self.line(tr("Performed by"), me(am))
+        self.start = self.line(tr("Covers from"), None, tr("a date, e.g. 2026-03-31"))
+        self.end = self.line(tr("Covers to"))
+        self.population = self.line(tr("Population"), None, tr("how many there were"))
+        self.sample = self.line(tr("Sample"), None, tr("how many were tested"))
+        self.exceptions = self.line(tr("Exceptions"), None, tr("how many were not as they should be"))
+        self.description = self.words(tr("What was done"), height=60)
+        self._offer_evidence(tr("Evidence"))
+
+    def save(self) -> Any:
+        if self.outcome.currentData() is None:
+            raise ValueError(tr("Choose the result."))
+        return self.am.record_test(
+            self.control.id, self.method.currentData(), self.outcome.currentData(), words_of(self.by) or "",
+            implementation_id=self.implementation.currentData(), dimension=self.dimension.currentData(),
+            performed_on=day_of(self.on, tr("Performed on")), sample_size=number_of(self.sample, tr("Sample")),
+            population=number_of(self.population, tr("Population")),
+            exceptions=number_of(self.exceptions, tr("Exceptions")) or 0,
+            period_start=day_of(self.start, tr("Covers from")), period_end=day_of(self.end, tr("Covers to")),
+            description=words_of(self.description), evidence_ids=self.evidence.ticked())
+
+
+class AssessmentForm(_OfControl):
+    """A person's conclusion on one dimension. What it rests on is ticked by hand, also when there was one before."""
+
+    def __init__(self, parent: Optional[QWidget], am: AssuranceMesh, control: Any, implementations: List[Any],
+                 tests: List[Any]):
+        super().__init__(parent, tr("Assess {key}", key=control.key), tr(
+            "Design, implementation and operating effectiveness are concluded apart. Operating effectiveness must "
+            "rest on tests or evidence, and comes after the implementation."))
+        self.am, self.control = am, control
+        self.dimension = self.pick(tr("What is assessed"), DIMENSION)
+        self._where(implementations)
+        self.conclusion = self.pick(tr("Conclusion"), CONCLUSION)
+        self.why = self.words(tr("Why"), height=60)
+        self.statement = self.pick(tr("It is a"), STATEMENT)
+        self.tests = Ticks(70)
+        for t in sorted(tests, key=lambda t: t.performed_on, reverse=True):
+            self.tests.offer(f"{t.performed_on} {tr(METHOD[t.method])}: {tr(RESULT[t.result])}", t.id)
+        self.form.addRow(tr("Rests on tests"), self.tests)
+        self._offer_evidence(tr("Rests on evidence"))
+        self.evidence.setMinimumHeight(70)
+        self.limits = self.line(tr("Limitations"))
+        self.start = self.line(tr("Covers from"), None, tr("a date, e.g. 2026-03-31"))
+        self.end = self.line(tr("Covers to"))
+        self.by = self.line(tr("Assessed by"), me(am))
+        self.review_by = self.line(tr("Assess again by"))
+
+    def save(self) -> Any:
+        return self.am.assess(
+            self.control.id, self.dimension.currentData(), self.conclusion.currentData(), words_of(self.why) or "",
+            words_of(self.by) or "", implementation_id=self.implementation.currentData(),
+            statement=self.statement.currentData(), limitations=words_of(self.limits),
+            test_ids=self.tests.ticked(), evidence_ids=self.evidence.ticked(),
+            period_start=day_of(self.start, tr("Covers from")), period_end=day_of(self.end, tr("Covers to")),
+            review_by=day_of(self.review_by, tr("Assess again by")))
+
+
+class FindingForm(Form):
+    def __init__(self, parent: Optional[QWidget], am: AssuranceMesh, finding: Any = None,
+                 control_id: Optional[str] = None):
+        f = self.finding = finding
+        super().__init__(parent, tr("Edit {key}", key=f.key) if f else tr("New finding"))
+        self.am = am
+        if f is None:
+            self.key = self.line(tr("Number"), None, tr("e.g. F-2026-01"))
+        self.title = self.line(tr("Title"), f.title if f else None)
+        self.description = self.words(tr("Description"), f.description if f else None)
+        self.control = QComboBox()
+        self.control.addItem(tr("No control"), None)
+        for c in sorted(am.controls(), key=lambda c: natural(c.key)):
+            self.control.addItem(f"{c.key} {c.title}", c.id)
+        self.control.setCurrentIndex(max(0, self.control.findData(f.control_id if f else control_id)))
+        self.form.addRow(tr("Control"), self.control)
+        self.severity = self.pick(tr("Severity"), SEVERITY, f.severity if f else "MEDIUM")
+        self.source = self.pick(tr("Source"), SOURCE, f.source if f else "CONTROL_TEST")
+        self.owner = self.line(tr("Owner"), f.owner if f else None)
+        self.found = self.line(tr("Found on"), f.found_on if f else None, tr("empty for today"))
+        self.due = self.line(tr("Deadline"), f.due if f else None, tr("a date, e.g. 2026-03-31"))
+
+    def save(self) -> Any:
+        fields = {"title": words_of(self.title) or "", "description": words_of(self.description),
+                  "control_id": self.control.currentData(), "severity": self.severity.currentData(),
+                  "source": self.source.currentData(), "owner": words_of(self.owner),
+                  "due": day_of(self.due, tr("Deadline"))}
+        found, f = day_of(self.found, tr("Found on")), self.finding
+        if found:
+            fields["found_on"] = found
+        if f is None:
+            return self.am.create_finding(words_of(self.key) or "", fields.pop("title"), **fields)
+        new = changed(f, fields)
+        if "control_id" in new:                # they were of the control it was on before
+            new.update(implementation_id=None, test_id=None)
+        return self.am.update_finding(f.id, **new) if new else f
+
+
+class FindingStateForm(Form):
+    def __init__(self, parent: Optional[QWidget], am: AssuranceMesh, finding: Any):
+        super().__init__(parent, tr("State of {key}", key=finding.key), tr(
+            "Verified and closed need evidence. An accepted risk is recorded here; the decision is made elsewhere."))
+        self.am, self.finding = am, finding
+        self.state = self.pick(tr("State"), FINDING_STATE, finding.state)
+        self.reason = self.line(tr("Why"), None, tr("needed when a closed finding is reopened"))
+        self.evidence = Ticks()
+        self.form.addRow(tr("Evidence"), self.evidence)
+        self.form.addRow("", button(tr("Register evidence…"), self.register))
+        offer_evidence(am, self.evidence, finding.control_id)
+        a = finding.acceptance or {}
+        self.kind = self.pick(tr("Accepted by whom"), ACCEPTANCE, a.get("kind"))
+        self.decided_by = self.line(tr("Decided by"), a.get("decided_by"))
+        self.decided_on = self.line(tr("Decided on"), a.get("decided_on"), tr("a date, e.g. 2026-03-31"))
+        self.until = self.line(tr("Accepted until"), a.get("until"))
+        self.justification = self.words(tr("Justification"), a.get("justification"), height=60)
+        self.state.currentIndexChanged.connect(self.show_acceptance)
+        self.show_acceptance()
+
+    def show_acceptance(self, *_: Any) -> None:
+        for field in (self.kind, self.decided_by, self.decided_on, self.until, self.justification):
+            self.form.setRowVisible(field, self.state.currentData() == "RISK_ACCEPTED")
+
+    def register(self) -> None:
+        form = EvidenceForm(self, self.am, [self.finding.control_id] if self.finding.control_id else [])
+        if form.exec():
+            self.evidence.offer(form.result_value.title, form.result_value.id, ticked=True)
+
+    def save(self) -> Any:
+        acceptance = None
+        if self.state.currentData() == "RISK_ACCEPTED":
+            on, until = day_of(self.decided_on, tr("Decided on")), day_of(self.until, tr("Accepted until"))
+            by, why = words_of(self.decided_by), words_of(self.justification)
+            if not (on and until and by and why):
+                raise ValueError(tr("Say who accepted the risk, when, until when and why."))
+            acceptance = {"decided_by": by, "decided_on": str(on), "until": str(until), "justification": why,
+                          "kind": self.kind.currentData(), "scope": (self.finding.acceptance or {}).get("scope")}
+        return self.am.set_finding_state(self.finding.id, self.state.currentData(), words_of(self.reason),
+                                         self.evidence.ticked(), acceptance)
+
+
+def control_ticks(am: AssuranceMesh, ticked: Iterable[str]) -> Ticks:
+    out, chosen = Ticks(), set(ticked)
+    for c in sorted(am.controls(), key=lambda c: (c.id not in chosen, natural(c.key))):
+        out.offer(f"{c.key} {c.title}", c.id, c.id in chosen)
+    return out
+
+
+class ReportForm(Form):
+    def __init__(self, parent: Optional[QWidget], am: AssuranceMesh):
+        super().__init__(parent, tr("New report"), tr(
+            "Only where the approved copy is kept is recorded, not the report. What it shows for your controls is "
+            "recorded when you review it."))
+        self.am = am
+        self.title = self.line(tr("Title"))
+        self.kind = self.pick(tr("Kind"), REPORT_KIND)
+        self.type = self.pick(tr("Type 1 or 2"), REPORT_TYPE)
+        self.opinion = self.pick(tr("Opinion"), OPINION)
+        self.issuer = self.line(tr("Issued by"), None, tr("the auditor"))
+        self.reference = self.line(tr("Where it is kept"), None, tr("e.g. a case number or an address"))
+        self.start = self.line(tr("Covers from"), None, tr("a date, e.g. 2026-03-31"))
+        self.end = self.line(tr("Covers to"))
+        self.issued = self.line(tr("Issued on"))
+        self.expires = self.line(tr("Expires"))
+        self.scope = self.words(tr("What it covers"), height=60)
+
+    def save(self) -> Any:
+        return self.am.register_report(
+            words_of(self.title) or "", self.kind.currentData(), words_of(self.reference) or "",
+            report_type=self.type.currentData(), opinion=self.opinion.currentData(), issuer=words_of(self.issuer),
+            period_start=day_of(self.start, tr("Covers from")), period_end=day_of(self.end, tr("Covers to")),
+            issued=day_of(self.issued, tr("Issued on")), expires=day_of(self.expires, tr("Expires")),
+            scope=words_of(self.scope))
+
+
+class ReportReviewForm(Form):
+    """What a report shows for our controls, by someone who read it."""
+
+    def __init__(self, parent: Optional[QWidget], am: AssuranceMesh, report: Any):
+        super().__init__(parent, tr("Review a report"), report.title)
+        self.am, self.report = am, report
+        self.controls = control_ticks(am, report.control_ids or [])
+        self.form.addRow(tr("Controls it covers"), self.controls)
+        self.carve_outs = self.words(tr("Left out"), report.carve_outs,
+                                     tr("subservice organisations it does not cover"), 50)
+        self.own = self.words(tr("What you must do yourself"), "\n".join(report.user_entity_controls or []),
+                              tr("one on each line"), 60)
+        self.exceptions = self.words(tr("Exceptions"), "\n".join(self._line(e) for e in report.exceptions or []),
+                                     tr("one on each line"), 60)
+        self.conclusion = self.words(tr("Conclusion"), report.conclusion, tr("what it shows for you, and what not"), 60)
+        self.by = self.line(tr("Reviewed by"), me(am))
+
+    @staticmethod
+    def _line(e: Dict[str, Any]) -> str:
+        return " ".join(str(e.get("text") or "").split())
+
+    def save(self) -> Any:
+        known = {self._line(e): e for e in self.report.exceptions or []}      # what else is known of it is kept
+        return self.am.review_report(
+            self.report.id, words_of(self.conclusion) or "", words_of(self.by) or "",
+            carve_outs=words_of(self.carve_outs), user_entity_controls=lines_of(self.own),
+            control_ids=self.controls.ticked(),
+            exceptions=[known.get(x, {"text": x}) for x in lines_of(self.exceptions)])
+
+
+class EvidenceForm(Form):
+    def __init__(self, parent: Optional[QWidget], am: AssuranceMesh, control_ids: Iterable[str] = ()):
+        super().__init__(parent, tr("Register evidence"), tr(
+            "Only where the document is kept is recorded, not the document. That it exists does not say it is enough."))
+        self.am = am
+        self.title = self.line(tr("Title"))
+        self.reference = self.line(tr("Where it is kept"), None, tr("e.g. a case number or an address"))
+        self.source = self.line(tr("Source"), None, tr("who or what it comes from"))
+        self.start = self.line(tr("Covers from"), None, tr("a date, e.g. 2026-03-31"))
+        self.end = self.line(tr("Covers to"))
+        self.expires = self.line(tr("Expires"))
+        self.limits = self.words(tr("Limitations"), height=50)
+        self.controls = control_ticks(am, control_ids)
+        self.form.addRow(tr("Controls"), self.controls)
+
+    def save(self) -> Any:
+        return self.am.register_evidence(
+            words_of(self.title) or "", words_of(self.reference) or "", source=words_of(self.source),
+            period_start=day_of(self.start, tr("Covers from")), period_end=day_of(self.end, tr("Covers to")),
+            expires=day_of(self.expires, tr("Expires")), limitations=words_of(self.limits),
+            control_ids=self.controls.ticked())
+
+
+class EvidenceReviewForm(Form):
+    def __init__(self, parent: Optional[QWidget], am: AssuranceMesh, evidence: Any):
+        super().__init__(parent, tr("Review evidence"), evidence.title)
+        self.am, self.evidence = am, evidence
+        states = {k: EVIDENCE[k] for k in ("REVIEWED", "SUPPORTS_CONTROL", "INSUFFICIENT")}
+        self.state = self.pick(tr("Conclusion"), states, everything=tr("Not chosen"))
+        self.limits = self.words(tr("Limitations"), evidence.limitations, tr("needed when it is not sufficient"))
+        self.by = self.line(tr("Reviewed by"), me(am))
+
+    def save(self) -> Any:
+        if self.state.currentData() is None:
+            raise ValueError(tr("Choose the conclusion."))
+        return self.am.review_evidence(self.evidence.id, self.state.currentData(), words_of(self.by) or "",
+                                       words_of(self.limits) or "")

@@ -13,6 +13,8 @@
 
 ### Added
 
+- A desktop program (`assurancemesh gui`, the `gui` extra) in Danish and English: controls with their history, tests and
+  conclusions, what needs attention, findings, assurance reports and evidence.
 - Controls with versions and version-aware framework references; implementations for a service, system or
   supplier (references to ContractMesh).
 - Tests with method, period, population, sample and exceptions; assessments of design, implementation and

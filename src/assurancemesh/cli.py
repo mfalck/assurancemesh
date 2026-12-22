@@ -49,6 +49,8 @@ def build_parser() -> argparse.ArgumentParser:
     serve.add_argument("--port", type=int, default=8200)
     serve.add_argument("--no-login", action="store_true", help="no tokens: one person on this computer")
     serve.add_argument("--docs", action="store_true")
+    gui = sub.add_parser("gui", help="the desktop program (needs the gui extra)")
+    gui.add_argument("--language", choices=("da", "en"), help="default: the one chosen last, or the computer's")
     tokens = sub.add_parser("token").add_subparsers(dest="token_command", required=True)
     t = tokens.add_parser("create")
     t.add_argument("name")
@@ -92,6 +94,14 @@ def _run(args: argparse.Namespace) -> int:
         print(f"AssuranceMesh {__version__}\ndatabase: {without_password(database_url())}")
         return 0
     am = AssuranceMesh(db.open_database(database_url()), actor=args.user or _login_name())
+    if args.command == "gui":
+        try:
+            import PySide6.QtWidgets  # noqa: F401
+        except ImportError as e:
+            print(f"The desktop program needs PySide6: pip install PySide6-Essentials ({e})", file=sys.stderr)
+            return 1
+        from .gui import run
+        return run(am, without_password(database_url()) or "", args.language)
     if args.command == "serve":
         if args.no_login and not is_local(args.host):
             print("--no-login only on this computer (127.0.0.1 or localhost).", file=sys.stderr)

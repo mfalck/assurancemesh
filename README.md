@@ -48,9 +48,27 @@ py -m assurancemesh.cli serve                         # http://127.0.0.1:8200/ap
 
 The database is `assurancemesh.db` here (`ASSURANCEMESH_DB` for another, or PostgreSQL).
 
-There is no desktop program. The command line adds and lists controls; implementations, tests, assessments, findings and
-reports are recorded over the API. Reports are not read from PDF, nor findings from Excel: RiskMesh can do both, but
-does not store them once AssuranceMesh owns them.
+### The desktop program
+
+```powershell
+py -m pip install -e ".[gui]"
+py -m assurancemesh.cli gui
+```
+
+The first line is run once, in this folder. The program is in Danish or English (`--language da`), and opens the same
+database as the command line; its address is shown at the bottom left.
+
+- **Controls:** search and filter, read a control with its history, and record a test, a conclusion, a finding, where it
+  is in place, and a new description. A conclusion that may no longer hold is marked, with why.
+- **Needs attention:** what is late, does not work or must be looked at again. Double-click a row to open it.
+- **Findings:** their state and deadline, the evidence they are closed on, and accepted risks.
+- **Reports and evidence:** register where they are kept, and record what a review found.
+
+What a test or a report shows is never turned into a conclusion: the result and the conclusion start as not chosen or
+not assessed. References to ContractMesh's services and suppliers are shown, and are recorded over the API.
+
+Reports are not read from PDF, nor findings from Excel: RiskMesh can do both, but does not store them once AssuranceMesh
+owns them. The command line adds and lists controls; everything can be recorded over the API.
 
 ## What other programs read
 

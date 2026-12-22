@@ -1,0 +1,319 @@
+"""The desktop program, without a screen. Skipped where PySide6 is not installed."""
+
+import ast
+import datetime as dt
+import os
+import string
+from pathlib import Path
+
+import pytest
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+QtWidgets = pytest.importorskip("PySide6.QtWidgets", exc_type=ImportError)
+
+from PySide6.QtCore import Qt  # noqa: E402
+from test_assurance import SERVICE, am, control  # noqa: E402, F401
+
+from assurancemesh import cli, models, service  # noqa: E402
+from assurancemesh.gui import dialogs, i18n, pages, widgets  # noqa: E402
+from assurancemesh.gui.app import MainWindow  # noqa: E402
+
+CONTROLS, ATTENTION, FINDINGS, REPORTS, EVIDENCE = range(5)
+OE = "OPERATING_EFFECTIVENESS"
+
+
+@pytest.fixture
+def said(monkeypatch):
+    """What the message boxes said. Without this a message box would wait for a click."""
+    out = []
+    monkeypatch.setattr(widgets.QMessageBox, "warning", lambda parent, title, text: out.append(text))
+    monkeypatch.setattr(i18n, "store_language", lambda code: None)
+    i18n.set_language("en")
+    yield out
+    i18n.set_language("en")
+
+
+@pytest.fixture
+def window(am, control, said):  # noqa: F811
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    w = MainWindow(am, "here.db")
+    w.app = app
+    yield w
+    w.deleteLater()
+
+
+def cells(table, column):
+    return [table.item(r, column).text() for r in range(table.rowCount())]
+
+
+def fill(form, **values):
+    for name, value in values.items():
+        field = getattr(form, name)
+        if hasattr(field, "setPlainText"):
+            field.setPlainText(value)
+        elif hasattr(field, "setCurrentIndex"):
+            field.setCurrentIndex(field.findData(value))
+            assert field.currentData() == value
+        else:
+            field.setText(value)
+    form.accept()
+    return form.result_value
+
+
+def tick(ticks, value, on=True):
+    item = next(ticks.item(i) for i in range(ticks.count()) if ticks.item(i).data(Qt.ItemDataRole.UserRole) == value)
+    item.setCheckState(Qt.CheckState.Checked if on else Qt.CheckState.Unchecked)
+
+
+def shown(window, page, item_id):
+    window.refresh()
+    window.open_item(pages.PAGES[page][0], item_id)
+    return window.pages[page].text.toPlainText()
+
+
+# -- language ---------------------------------------------------------------------------------------------
+
+NAMES = {"CONCLUSION": models.CONCLUSIONS, "DIMENSION": models.DIMENSIONS, "KIND": models.CONTROL_KINDS,
+         "CONTROL_STATE": models.CONTROL_STATES, "FREQUENCY": models.FREQUENCIES,
+         "IMPLEMENTATION_STATE": models.IMPLEMENTATION_STATES, "METHOD": models.TEST_METHODS,
+         "RESULT": models.TEST_RESULTS, "SEVERITY": models.SEVERITY, "SOURCE": models.FINDING_SOURCES,
+         "FINDING_STATE": models.FINDING_STATES, "REPORT_KIND": models.REPORT_KINDS,
+         "REPORT_TYPE": models.REPORT_TYPES, "OPINION": models.OPINIONS,
+         "EVIDENCE": (*models.EVIDENCE_STATES, "EXPIRED"), "STATEMENT": models.STATEMENT_KINDS,
+         "ACCEPTANCE": ("INTERNAL", "CUSTOMER", "REGULATORY")}
+
+
+def test_every_state_has_a_name():
+    assert {name: set(getattr(widgets, name)) for name in NAMES} == {name: set(v) for name, v in NAMES.items()}
+
+
+def test_every_text_in_the_code_has_a_danish_one_with_the_same_values():
+    danish, used = i18n.load("da"), {"Active and retired", "Not finished", "All states"}
+    for file in Path(i18n.__file__).parent.glob("*.py"):
+        for n in ast.walk(ast.parse(file.read_text(encoding="utf-8"))):
+            if isinstance(n, ast.Call) and getattr(n.func, "id", "") == "tr" and isinstance(n.args[0], ast.Constant):
+                used.add(n.args[0].value)
+    for name in NAMES:
+        used |= set(getattr(widgets, name).values())
+    used |= {x[1] for x in pages.PAGES} | {x[1] for x in pages.ATTENTION}
+    assert sorted(used - set(danish)) == []
+
+    def values(text):
+        return sorted(f for _, f, _, _ in string.Formatter().parse(text) if f is not None)
+    for english, text in danish.items():
+        assert values(english) == values(text) or english.startswith("A {} with"), english
+
+
+def test_every_refusal_of_the_service_has_a_danish_text(said):
+    i18n.set_language("da")
+    messages = []
+    for n in ast.walk(ast.parse(Path(service.__file__).read_text(encoding="utf-8"))):
+        if isinstance(n, ast.Raise) and isinstance(n.exc, ast.Call) and n.exc.args:
+            text = n.exc.args[0]
+            parts = text.values if isinstance(text, ast.JoinedStr) else [text]
+            messages.append("".join(p.value if isinstance(p, ast.Constant) else "X" for p in parts))
+    assert len(messages) > 30 and [m for m in messages if i18n.tr_message(m) == m] == []
+
+
+def test_what_the_user_wrote_is_not_translated(window, am):  # noqa: F811
+    c = am.create_control("Design", "Controls", "Evidence", owner="Critical")
+    window.language.setCurrentIndex(window.language.findData("da"))
+    window.change_language()
+    page = window.pages[CONTROLS]
+    assert window.nav.item(0).text() == "Kontroller" and page.table.horizontalHeaderItem(1).text() == "Titel"
+    page.choose(c.id)
+    row = page.table.currentRow()
+    assert [page.table.item(row, i).text() for i in (0, 1, 2, 6)] == ["Design", "Controls", "Ikke vurderet", "Critical"]
+
+
+# -- controls ----------------------------------------------------------------------------------------------
+
+def test_controls_are_searched_filtered_and_sorted(window, am, control):  # noqa: F811
+    for key in ("C-10", "C-2"):
+        am.create_control(key, "Logs", "Logs are kept.")
+    am.update_control("C-10", state="RETIRED")
+    window.refresh()
+    page = window.pages[CONTROLS]
+    assert cells(page.table, 0) == ["C-2", "CTL-BACKUP-01"] and page.count.text() == "Showing 2 of 3"
+    page.search.setText("a.8.13 backup")
+    assert cells(page.table, 0) == ["CTL-BACKUP-01"]
+    retired = am.control("C-10")["control"].id
+    page.choose(retired)                        # whatever was filtered
+    assert page.table.key() == retired and cells(page.table, 0) == ["C-2", "C-10", "CTL-BACKUP-01"]
+    assert "Logs (retired)" in cells(page.table, 1)
+    page.conclusion.setCurrentIndex(page.conclusion.findData("EFFECTIVE"))
+    assert cells(page.table, 0) == [] and not page.buttons[0].isEnabled()
+
+
+def test_what_someone_wrote_is_not_read_as_markup(window, am):  # noqa: F811
+    bad = '<img src="file:///c:/x.png"><b>Bold</b> & more'
+    c = am.create_control("X", bad, bad, objective=bad, owner=bad, notes=bad)
+    f = am.create_finding("F", bad, description=bad, control_id=c.id)
+    e = am.register_evidence(bad, bad, control_ids=[c.id])
+    for page, item, times in ((CONTROLS, c, 5), (FINDINGS, f, 3), (EVIDENCE, e, 2)):
+        text = shown(window, page, item.id)
+        assert text.count(bad) == times and "<img" not in window.pages[page].text.toHtml()
+
+
+def test_a_control_from_new_to_concluded(window, am, said):  # noqa: F811
+    page = window.pages[CONTROLS]
+    form = dialogs.ControlForm(page, am)
+    assert fill(form, key="C1", title="Logs", description="Logs are kept.", refs="A.8.15") is None
+    assert "names the framework, its version" in said.pop()
+    c = fill(form, refs="ISO/IEC 27001:2022:A.8.15\n\nCIS Controls:8:8.2", frequency="DAILY")
+    assert [r["ref"] for r in c.framework_refs] == ["A.8.15", "8.2"] and c.framework_refs[0]["version"] == "2022"
+    c = fill(dialogs.ControlForm(page, am, c), owner="Lead")
+    assert (c.owner, c.frequency, len(c.framework_refs)) == ("Lead", "DAILY", 2)
+
+    i = fill(dialogs.ImplementationForm(page, am, c, []), scope="Portal", state="IMPLEMENTED", on="31.3.2026")
+    assert i.implemented_on == dt.date(2026, 3, 31)
+    form = dialogs.ImplementationForm(page, am, c, [i])
+    form.which.setCurrentIndex(1)
+    assert form.scope.text() == "Portal" and form.on.text() == "2026-03-31"
+    assert fill(form, operator="Ops").id == i.id and am.control(c.id)["implementations"][0].operator == "Ops"
+
+    form = dialogs.TestForm(page, am, c, [i])
+    assert fill(form) is None and "Choose the result" in said.pop()
+    assert fill(form, outcome="PASSED", sample="many") is None and "Sample must be a whole number" in said.pop()
+    assert fill(form, sample="25", on="03/04/2026") is None and "write the date as" in said.pop()
+    t = fill(form, on="", population="300", implementation=i.id)
+    assert (t.sample_size, t.population, t.exceptions, t.performed_on) == (25, 300, 0, dt.date.today())
+
+    form = dialogs.AssessmentForm(page, am, c, [i], [t])
+    assert form.conclusion.currentData() == "NOT_ASSESSED" and form.tests.ticked() == []
+    assert fill(form, dimension=OE, conclusion="EFFECTIVE", why="Tested.") is None and "rests on tests" in said.pop()
+    tick(form.tests, t.id)
+    assert fill(form) is None and "Conclude on the implementation first" in said.pop()
+    fill(dialogs.AssessmentForm(page, am, c, [i], [t]), dimension="IMPLEMENTATION", conclusion="EFFECTIVE", why="Seen.")
+    assert fill(form).test_ids == [t.id]
+    text = shown(window, CONTROLS, c.id)
+    assert "Tested." in text and "Portal: Implemented" in text and "0 exceptions in 25 tested" in text and said == []
+
+
+def test_a_conclusion_that_may_no_longer_hold_is_marked(window, am, control, said):  # noqa: F811
+    am.assess(control.id, "DESIGN", "EFFECTIVE", "Fits.", "Lead", review_by="2020-01-01")
+    page = window.pages[CONTROLS]
+    form = dialogs.DescriptionForm(page, am, control, am.control(control.id)["versions"][-1])
+    assert fill(form) is None and "same as before" in said.pop()
+    assert fill(form, description="Backed up hourly.") is None and "Say why" in said.pop()
+    assert fill(form, reason="New need").number == 2
+    fill(dialogs.TestForm(page, am, control, []), dimension="DESIGN", outcome="FAILED")
+    text = shown(window, CONTROLS, control.id)
+    assert "Effective · look again" in cells(page.table, 2)
+    for why in ("1 failed tests since", "Concluded on an earlier description", "To be assessed again"):
+        assert why in text
+
+
+def test_a_title_can_be_read_also_in_a_narrow_window(window, am, control):  # noqa: F811
+    window.resize(900, 600)
+    window.show()
+    window.app.processEvents()
+    for index in (CONTROLS, FINDINGS, REPORTS, EVIDENCE):
+        window.nav.setCurrentRow(index)
+        window.app.processEvents()
+        assert window.pages[index].table.columnWidth(1) >= widgets.MIN_STRETCH
+    form = dialogs.FindingForm(window, am)
+    assert form.control.count() == 2
+
+
+# -- findings ------------------------------------------------------------------------------------------------
+
+def test_a_finding_from_new_to_closed_and_accepted(window, am, control, said):  # noqa: F811
+    page = window.pages[FINDINGS]
+    t = am.record_test(control.id, "INSPECTION", "FAILED", "Lead")
+    f = fill(dialogs.FindingForm(page, am, control_id=control.id), key="F-1", title="Not restored", due="1.2.2020")
+    assert (f.control_id, f.due, f.found_on) == (control.id, dt.date(2020, 2, 1), dt.date.today())
+    am.update_finding(f.id, test_id=t.id)
+    text = shown(window, FINDINGS, f.id)
+    assert "CTL-BACKUP-01" in text and page.buttons[2].isEnabled()
+    assert fill(dialogs.FindingForm(page, am, am.findings()[0]), control=None).test_id is None
+
+    form = dialogs.FindingStateForm(page, am, f)
+    assert form.form.isRowVisible(form.until) is False
+    assert fill(form, state="CLOSED") is None and "Name the evidence" in said.pop()
+    assert form.form.isRowVisible(form.until) is False
+    assert fill(form, state="RISK_ACCEPTED") is None and "Say who accepted" in said.pop()
+    assert form.form.isRowVisible(form.until)
+    f = fill(form, decided_by="CIO", decided_on="2026-01-01", until="31.12.2026", justification="Replaced soon")
+    assert f.acceptance["until"] == "2026-12-31" and "Replaced soon" in shown(window, FINDINGS, f.id)
+
+    e = am.register_evidence("Restore log", "Case 7")
+    form = dialogs.FindingStateForm(page, am, f)
+    tick(form.evidence, e.id)
+    assert fill(form, state="CLOSED").closure_evidence_ids == [e.id]
+    window.refresh()
+    assert "Restore log" in shown(window, FINDINGS, f.id) and not page.buttons[1].isEnabled()
+    page.state.setCurrentIndex(0)
+    assert cells(page.table, 0) == [] and said == []
+
+
+# -- reports and evidence -------------------------------------------------------------------------------------
+
+def test_a_report_is_registered_and_reviewed(window, am, control, said):  # noqa: F811
+    page = window.pages[REPORTS]
+    form = dialogs.ReportForm(page, am)
+    assert fill(form, title="ISAE", reference="Case 9") is None and "type 1" in said.pop()
+    r = fill(form, type="TYPE_2", start="2025-01-01", end="2025-12-31", opinion="QUALIFIED")
+    assert "Not reviewed" in shown(window, REPORTS, r.id)
+    kept = {"control": "7.1", "text": "One backup failed"}
+    r = am.review_report(r.id, "x", "y", exceptions=[kept])
+    form = dialogs.ReportReviewForm(page, am, r)
+    tick(form.controls, control.id)
+    r = fill(form, exceptions="One backup failed\nAnother", own="Review access\n", conclusion="Covers backup.")
+    assert r.exceptions == [kept, {"text": "Another"}] and r.control_ids == [control.id]
+    assert r.user_entity_controls == ["Review access"]
+    text = shown(window, REPORTS, r.id)
+    assert "7.1: One backup failed" in text and "Covers backup." in text and said == []
+
+
+def test_evidence_is_registered_from_a_form_and_reviewed(window, am, control, said, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(dialogs.EvidenceForm, "exec",
+                        lambda form: fill(form, title="Restore log", reference="Case 7") is not None)
+    form = dialogs.TestForm(window, am, control, [])
+    form.register()
+    e = am.evidence()[0]
+    assert form.evidence.ticked() == [e.id] and e.control_ids == [control.id]
+    form = dialogs.EvidenceReviewForm(window, am, e)
+    assert fill(form) is None and "Choose the conclusion" in said.pop()
+    assert fill(form, state="INSUFFICIENT") is None and "Say why it is not enough" in said.pop()
+    assert fill(form, limits="Half the year").state == "INSUFFICIENT"
+    assert "Half the year" in shown(window, EVIDENCE, e.id)
+    assert cells(window.pages[EVIDENCE].table, 0) == ["Not sufficient"]
+
+
+# -- what needs attention -------------------------------------------------------------------------------------
+
+def test_what_needs_attention_opens_what_it_is_about(window, am, control, said):  # noqa: F811
+    f = am.create_finding("F-1", "Not restored", due="2020-01-01")
+    r = am.register_report("Test", "PENETRATION_TEST", "Case 1", expires="2020-01-01")
+    window.nav.setCurrentRow(ATTENTION)
+    page = window.pages[ATTENTION]
+    assert cells(page.kinds, 0) == ["Finding past its deadline", "Report expired", "Report not reviewed",
+                                    "Not concluded whether it works"]
+    assert page.summary.text() == "Of 1 controls: Not assessed 1" and cells(page.items, 1) == ["Not restored"]
+    for kind, index, item in (("findings_overdue", FINDINGS, f), ("reports_expired", REPORTS, r),
+                              ("no_operating_evidence", CONTROLS, control)):
+        window.nav.setCurrentRow(ATTENTION)
+        page.kinds.choose(kind)
+        page.items.setCurrentCell(0, 0)
+        page.open_chosen()
+        assert window.stack.currentIndex() == index and window.pages[index].table.key() == item.id
+    assert said == []
+
+
+def test_the_page_knows_every_list_of_the_overview(am):  # noqa: F811
+    assert {k for k, v in am.overview().items() if isinstance(v, list)} == {x[0] for x in pages.ATTENTION}
+
+
+def test_a_database_that_cannot_be_read_is_said(window, am, said, monkeypatch):  # noqa: F811
+    def fail(*_):
+        raise OSError("the disk is gone")
+    monkeypatch.setattr(am, "statuses", fail)
+    window.refresh()
+    assert "the disk is gone" in said.pop() and window.pages[CONTROLS].rows == []
+
+
+def test_the_command_says_what_is_missing(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("ASSURANCEMESH_DB", str(tmp_path / "x.db"))
+    monkeypatch.setitem(__import__("sys").modules, "PySide6.QtWidgets", None)
+    assert cli.main(["gui"]) == 1 and "needs PySide6" in capsys.readouterr().err
