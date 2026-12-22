@@ -383,10 +383,13 @@ class AssuranceMesh:
 
     def create_finding(self, key: str, title: str, **fields: Any) -> Finding:
         with self.write() as s:
-            f = Finding(key=key.strip(), title=title.strip(), found_on=today())
-            self._apply(f, fields, self.FINDING_FIELDS)
-            self._check_finding(s, f)
-            return self._new(s, f)
+            return self._add_finding(s, key, title, fields)
+
+    def _add_finding(self, s: Session, key: str, title: str, fields: Dict[str, Any], state: str = "OPEN") -> Finding:
+        f = Finding(key=key.strip(), title=title.strip(), found_on=today(), state=state)
+        self._apply(f, fields, self.FINDING_FIELDS)
+        self._check_finding(s, f)
+        return self._new(s, f)
 
     def update_finding(self, finding_id: str, reason: Optional[str] = None, **fields: Any) -> Finding:
         with self.write(reason) as s:
@@ -452,10 +455,13 @@ class AssuranceMesh:
 
     def register_report(self, title: str, kind: str, reference: str, **fields: Any) -> AssuranceReport:
         with self.write() as s:
-            r = AssuranceReport(title=title.strip(), kind=kind, reference=reference.strip())
-            self._apply(r, fields, self.REPORT_FIELDS)
-            self._check_report(s, r)
-            return self._new(s, r)
+            return self._add_report(s, title, kind, reference, fields)
+
+    def _add_report(self, s: Session, title: str, kind: str, reference: str, fields: Dict[str, Any]) -> AssuranceReport:
+        r = AssuranceReport(title=title.strip(), kind=kind, reference=reference.strip())
+        self._apply(r, fields, self.REPORT_FIELDS)
+        self._check_report(s, r)
+        return self._new(s, r)
 
     def _check_report(self, s: Session, r: AssuranceReport) -> None:
         one_of(r.kind, models.REPORT_KINDS, "The kind")

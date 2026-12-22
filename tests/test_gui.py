@@ -12,14 +12,26 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 QtWidgets = pytest.importorskip("PySide6.QtWidgets", exc_type=ImportError)
 
 from PySide6.QtCore import Qt  # noqa: E402
-from test_assurance import SERVICE, am, control  # noqa: E402, F401
+from test_assurance import SERVICE, SUPPLIER, am, control  # noqa: E402, F401
 from test_import_controls import BACKUP, book  # noqa: E402
+from test_import_findings import LEAVERS  # noqa: E402
+from test_import_findings import book as findings_book  # noqa: E402
+from test_import_report import reviewed, soc2  # noqa: E402
 
-from assurancemesh import cli, import_controls, models, service  # noqa: E402
+from assurancemesh import (  # noqa: E402
+    cli,
+    import_controls,
+    import_findings,
+    import_report,
+    models,
+    report_pdf,
+    service,
+    sheets,
+)
 from assurancemesh.gui import dialogs, i18n, pages, widgets  # noqa: E402
 from assurancemesh.gui.app import MainWindow  # noqa: E402
 
-CONTROLS, ATTENTION, FINDINGS, REPORTS, EVIDENCE, IMPORT = range(6)
+CONTROLS, ATTENTION, FINDINGS, REPORTS, EVIDENCE, IMPORT, IMPORT_FINDINGS = range(7)
 OE = "OPERATING_EFFECTIVENESS"
 
 
@@ -112,10 +124,15 @@ def test_every_text_in_the_code_has_a_danish_one_with_the_same_values():
 def test_every_refusal_of_the_service_has_a_danish_text(said):
     i18n.set_language("da")
     messages = []
-    trees = [ast.parse(Path(m.__file__).read_text(encoding="utf-8")) for m in (service, import_controls)]
+    trees = [ast.parse(Path(m.__file__).read_text(encoding="utf-8")) for m in (
+        service, sheets, import_controls, import_findings, import_report, report_pdf)]
     for n in (n for tree in trees for n in ast.walk(tree)):
-        if isinstance(n, ast.Raise) and isinstance(n.exc, ast.Call) and n.exc.args:
-            text = n.exc.args[0]
+        said_of_a_row = (isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "append"
+                         and getattr(n.func.value, "attr", getattr(n.func.value, "id", "")) in (
+                             "problems", "warnings", "notes"))
+        call = n.exc if isinstance(n, ast.Raise) else n if said_of_a_row else None
+        if isinstance(call, ast.Call) and call.args and isinstance(call.args[0], (ast.Constant, ast.JoinedStr)):
+            text = call.args[0]
             parts = text.values if isinstance(text, ast.JoinedStr) else [text]
             messages.append("".join(p.value if isinstance(p, ast.Constant) else "X" for p in parts))
     assert len(messages) > 30 and [m for m in messages if i18n.tr_message(m) == m] == []
@@ -393,3 +410,63 @@ def test_the_command_says_what_is_missing(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("ASSURANCEMESH_DB", str(tmp_path / "x.db"))
     monkeypatch.setitem(__import__("sys").modules, "PySide6.QtWidgets", None)
     assert cli.main(["gui"]) == 1 and "needs PySide6" in capsys.readouterr().err
+
+
+# -- findings from a workbook, and a report from a PDF ----------------------------------------------------
+
+def test_a_list_of_findings_is_shown_and_then_stored(window, am, control, tmp_path, said):  # noqa: F811
+    window.nav.setCurrentRow(IMPORT_FINDINGS)
+    page = window.pages[IMPORT_FINDINGS]
+    opened(page, tmp_path, findings_book(LEAVERS))
+    assert cells(page.table, 1) == ["Cannot be used"]
+    for field, text in ((page.prefix, "AUD"), (page.found_on, "1.2.2026")):
+        field.setText(text)
+        field.editingFinished.emit()
+    assert cells(page.table, 2) == ["AUD-1"] and cells(page.table, 1) == ["New"]
+    page.table.choose(2)
+    assert control.key in page.detail.toPlainText() and "High" in page.detail.toPlainText()
+    page.store_button.click()
+    assert am.findings()[0].key == "AUD-1" and page.summary.text().startswith("Stored: 1 new")
+    opened(page, tmp_path, findings_book([1, "Leavers", None, None, "Lav", "I gang", None, None, None, None]))
+    page.table.choose(2)
+    assert f"Now: {widgets.FINDING_STATE['IN_REMEDIATION']}" in page.detail.toPlainText()
+    page.update_changed.setChecked(True)
+    page.reason.setText("March")
+    page.store_button.click()
+    assert am.findings()[0].state == "IN_REMEDIATION" and said == []
+
+
+def test_a_report_is_read_from_a_pdf_corrected_and_stored(window, am, tmp_path, said, monkeypatch):  # noqa: F811
+    pytest.importorskip("pdfplumber")
+    am.register_report("Old", "OTHER", "case 1", subject=SUPPLIER)
+    window.nav.setCurrentRow(REPORTS)
+    file = tmp_path / "r.pdf"
+    file.write_bytes(soc2())
+
+    def correct(form):
+        assert form.tested.item(0).text().startswith("Unclear · page 3") and "Write which" in form.draft["notes"][0]
+        form.accept()
+        assert "approved copy" in said.pop() and am.count(models.AssuranceReport) == 1
+        tick(form.tested, 3)
+        fill(form, reference="case 7", supplier=SUPPLIER["id"], carve_outs="Example Colocation")
+        return True
+    monkeypatch.setattr(dialogs.ReportDraftForm, "exec", correct)
+    window.pages[REPORTS].open_pdf(str(file))
+    r = next(r for r in am.reports() if r.title != "Old")
+    assert (r.subject["label"], r.carve_outs, len(r.exceptions)) == (SUPPLIER["label"], "Example Colocation", 3)
+    assert [f.key for f in am.findings()] == ["SOC2-2025-CC6.2", "SOC2-2025-CC6.3"] and said == []
+    assert "Not reviewed" in window.pages[REPORTS].text.toPlainText()
+    file.write_bytes(b"no")
+    window.pages[REPORTS].open_pdf(str(file))
+    assert "not a PDF" in said.pop()
+
+
+def test_what_is_wrong_with_a_list_or_a_draft_is_said_in_danish(am, control, said):  # noqa: F811
+    i18n.set_language("da")
+    rows = [[None, "A", None, None, "4", "Hm", "03/04/2026", None, "X", None], [1, "B"], [2, "C"], [2, "D"],
+            [3, "E", None, None, "Lav", "Lukket"], [4, "F", None, None, "Lav", "Accepteret"],
+            [5, None, None, None, "Lav"]]
+    items = import_findings.plan(am, import_findings.read(findings_book(*rows)))
+    p = import_report.plan(am, reviewed(reference=None, supplier={"label": "Unknown"}, extra=1, title=2))
+    messages = [m for i in items for m in (*i.problems, *i.warnings)] + p.problems + p.warnings
+    assert len(messages) > 20 and [m for m in messages if i18n.tr_message(m) == m] == []

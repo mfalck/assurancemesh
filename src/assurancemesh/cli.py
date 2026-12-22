@@ -40,6 +40,17 @@ def _print(value: Any) -> None:
     print(json.dumps(as_dict(value), indent=2, ensure_ascii=False, default=str))
 
 
+def _workbook_arguments(p: argparse.ArgumentParser, what: str, example: str, kept: str) -> None:
+    p.add_argument("file", help=f"an .xlsx file with a row per {what}")
+    p.add_argument("--sheet", help=f"default: the one with the most {what}s")
+    p.add_argument("--column", action="append", default=[], metavar="FIELD=HEADER",
+                   help=f"name a column by hand, e.g. {example}; 'owner=' leaves the owner out")
+    p.add_argument("--apply", action="store_true", help="write (without: only say what would happen)")
+    p.add_argument("--update", action="store_true", help=f"also change the {what}s that are here; needs --reason")
+    p.add_argument("--reason", help=f"why they change, {kept}")
+    p.add_argument("--skip-errors", action="store_true", help="import the rest when some rows cannot be used")
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="assurancemesh", description=__doc__.split("\n\n")[0].strip())
     p.add_argument("--version", action="version", version=f"AssuranceMesh {__version__}")
@@ -68,18 +79,29 @@ def build_parser() -> argparse.ArgumentParser:
     ca.add_argument("--ref", action="append", default=[], metavar="FRAMEWORK:VERSION:REF",
                     help="e.g. 'ISO/IEC 27001:2022:A.8.13' (repeatable)")
     ci = control.add_parser("import", help="controls from an Excel workbook: first only what would happen")
-    ci.add_argument("file", help="an .xlsx file with a row per control")
-    ci.add_argument("--sheet", help="default: the one with the most controls")
-    ci.add_argument("--column", action="append", default=[], metavar="FIELD=HEADER",
-                    help="name a column by hand, e.g. description=Kontrolaktivitet; 'owner=' leaves the owner out")
+    _workbook_arguments(ci, "control", "description=Kontrolaktivitet", "kept with each new version")
     ci.add_argument("--framework", metavar="NAME:VERSION",
                     help="what a reference such as A.8.13 is to when it does not say, e.g. 'ISO/IEC 27001:2022'")
-    ci.add_argument("--apply", action="store_true", help="write (without: only say what would happen)")
-    ci.add_argument("--update", action="store_true", help="also change the controls that are here; needs --reason")
-    ci.add_argument("--reason", help="why they change, kept with each new version")
-    ci.add_argument("--skip-errors", action="store_true", help="import the rest when some rows cannot be used")
     control.add_parser("list").add_argument("--search")
     control.add_parser("status").add_argument("control")
+    finding = sub.add_parser("finding").add_subparsers(dest="finding_command", required=True)
+    fi = finding.add_parser("import", help="findings from an Excel workbook: first only what would happen")
+    _workbook_arguments(fi, "finding", "title=Observation", "kept in the audit log")
+    fi.add_argument("--prefix", help="put before each number, to say which list it is: AUD-2026 gives AUD-2026-1")
+    fi.add_argument("--found-on", metavar="DATE", help="for the rows that do not say: the date of the list")
+    fi.add_argument("--source", choices=models.FINDING_SOURCES, default="EXTERNAL_AUDIT",
+                    help="for the rows that do not say (default: EXTERNAL_AUDIT)")
+    fi.add_argument("--report", metavar="ID", help="the assurance report they are from")
+    fi.add_argument("--ignore-colour", action="store_true", help="a grey row does not mean that it is closed")
+    finding.add_parser("list").add_argument("--state", choices=models.FINDING_STATES)
+    report = sub.add_parser("report").add_subparsers(dest="report_command", required=True)
+    rr = report.add_parser("read", help="a draft from an assurance report's PDF, to review and correct")
+    rr.add_argument("file", help="an ISAE 3402, ISAE 3000 or SOC report as PDF; it is read on this computer")
+    rr.add_argument("--out", required=True, metavar="DRAFT.json", help="a new file; it holds text from the report")
+    ri = report.add_parser("import", help="store a reviewed draft: first only what would happen")
+    ri.add_argument("draft")
+    ri.add_argument("--apply", action="store_true", help="write (without: only say what would happen)")
+    report.add_parser("list")
     sub.add_parser("overview").add_argument("--days", type=int, default=30)
     sub.add_parser("export").add_argument("--out")
     sub.add_parser("verify-audit")
@@ -95,6 +117,8 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: Optional[List[str]] = None) -> int:
     args = build_parser().parse_args(argv)
+    if isinstance(sys.stdout, io.TextIOWrapper):
+        sys.stdout.reconfigure(errors="replace")       # a character the console cannot show must not stop it
     try:
         return _run(args)
     except (DomainError, ValueError, OSError) as e:
@@ -107,13 +131,10 @@ def _short(value: Any, longest: int = 70) -> str:
     return text if len(text) <= longest else text[:longest - 1] + "…"
 
 
-def _import_controls(am: AssuranceMesh, args: argparse.Namespace) -> int:
-    """Shows what a workbook would do to the controls, and does it with --apply."""
-    from . import import_controls as imp
+def _import_workbook(am: AssuranceMesh, args: argparse.Namespace, imp: Any, without: str, **options: Any) -> int:
+    """Shows what a workbook would do, and does it with --apply. imp: import_controls or import_findings."""
     if any("=" not in c for c in args.column):
-        raise ValueError("--column is FIELD=HEADER, e.g. --column description=Kontrolaktivitet")
-    if isinstance(sys.stdout, io.TextIOWrapper):
-        sys.stdout.reconfigure(errors="replace")       # a character the console cannot show must not stop it
+        raise ValueError("--column is FIELD=HEADER, e.g. --column description=Beskrivelse")
     columns = dict(c.partition("=")[::2] for c in args.column)
     sheet = imp.read(read_at_most(args.file, imp.MAX_BYTES, "The workbook"), args.file, args.sheet,
                      {f.strip(): h.strip() for f, h in columns.items()})
@@ -122,10 +143,9 @@ def _import_controls(am: AssuranceMesh, args: argparse.Namespace) -> int:
     if sheet.unused:
         print("  not read: " + ", ".join(repr(h) for h in sheet.unused))
     if args.apply:
-        _print(imp.apply(am, sheet, framework=args.framework, update=args.update, reason=args.reason,
-                         skip_errors=args.skip_errors))
+        _print(imp.apply(am, sheet, update=args.update, reason=args.reason, skip_errors=args.skip_errors, **options))
         return 0
-    items = imp.plan(am, sheet, framework=args.framework)
+    items = imp.plan(am, sheet, **options)
     for i in items:
         if i.action != "same" or i.warnings:
             print(f"{i.action:<7} row {i.row:<5} {i.key:<14} {_short(i.title)}")
@@ -137,7 +157,7 @@ def _import_controls(am: AssuranceMesh, args: argparse.Namespace) -> int:
             print(f"          note: {w}")
     counts = {a: sum(1 for i in items if i.action == a) for a in ("create", "change", "same", "skip", "error")}
     print(f"{counts['create']} new, {counts['change']} changed, {counts['same']} the same, {counts['skip']} without "
-          f"a description, {counts['error']} that cannot be used")
+          f"{without}, {counts['error']} that cannot be used")
     print("Nothing written. Run again with --apply" + (
         ", and --update --reason \"...\" to change those that are here" if counts["change"] else "") + (
         "; correct the rows that cannot be used, or leave them out with --skip-errors" if counts["error"] else "")
@@ -145,10 +165,52 @@ def _import_controls(am: AssuranceMesh, args: argparse.Namespace) -> int:
     return 0
 
 
+def _read_report(args: argparse.Namespace) -> int:
+    from . import report_pdf
+    draft = report_pdf.extract(read_at_most(args.file, report_pdf.MAX_BYTES, "The PDF"), args.file)
+    # only the owner can read it (on Windows: as the folder it is in), and nothing is written over
+    with open(os.open(args.out, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as out:
+        json.dump(draft, out, indent=2, ensure_ascii=False)
+        out.write("\n")
+    for name in ("title", "kind", "report_type", "opinion", "issuer", "period_start", "period_end"):
+        found = draft["found"].get("period" if name.startswith("period") else name, {})
+        where = f"page {found['page']}{'' if found['sure'] else ', check it'}" if found else ""
+        print(f"  {name:<13} {_short(draft[name] or 'not found'):<72} {where}".rstrip())
+    tested = draft["tested_controls"]
+    print(f"{len(tested)} tested controls, {sum(1 for c in tested if c['deviation'])} with an exception; "
+          f"{len(draft['user_entity_controls'])} things you must do yourself")
+    for note in draft["notes"]:
+        print(f"note: {note}")
+    print(f"Nothing stored. Review {args.out}: write where the approved copy is kept (reference) and the supplier, "
+          "and correct the rest. Then: assurancemesh report import", file=sys.stderr)
+    return 0
+
+
+def _import_report(am: AssuranceMesh, args: argparse.Namespace) -> int:
+    from . import import_report as imp
+    draft = imp.read_draft(read_at_most(args.draft, imp.MAX_BYTES, "The draft"))
+    if args.apply:
+        _print(imp.apply(am, draft))
+        return 0
+    p = imp.plan(am, draft)
+    print(f"{p.kind} {p.title}\n{len(p.fields['exceptions'])} exceptions, {len(p.findings)} findings")
+    for f in p.findings:
+        print(f"  {f['key']:<20} {_short(f['title'])}")
+    for w in p.warnings:
+        print(f"note: {w}")
+    for x in p.problems:
+        print(f"cannot be stored: {x}")
+    print("Nothing written. " + ("Correct the draft first." if p.problems else "Run again with --apply."),
+          file=sys.stderr)
+    return 1 if p.problems else 0
+
+
 def _run(args: argparse.Namespace) -> int:
     if args.command == "info":
         print(f"AssuranceMesh {__version__}\ndatabase: {without_password(database_url())}")
         return 0
+    if args.command == "report" and args.report_command == "read":
+        return _read_report(args)
     am = AssuranceMesh(db.open_database(database_url()), actor=args.user or _login_name())
     if args.command == "gui":
         try:
@@ -186,7 +248,8 @@ def _run(args: argparse.Namespace) -> int:
                 refs.append({"framework": framework, "version": version, "ref": rest})
             _print(am.create_control(args.key, args.title, args.description, owner=args.owner, framework_refs=refs))
         elif args.control_command == "import":
-            return _import_controls(am, args)
+            from . import import_controls
+            return _import_workbook(am, args, import_controls, "a description", framework=args.framework)
         elif args.control_command == "list":
             for c in am.controls(args.search):
                 st = am.status(c.id)["dimensions"]
@@ -195,14 +258,28 @@ def _run(args: argparse.Namespace) -> int:
         else:
             _print(am.status(args.control))
         return 0
+    if args.command == "finding":
+        if args.finding_command == "import":
+            from . import import_findings
+            return _import_workbook(am, args, import_findings, "a title", prefix=args.prefix, found_on=args.found_on,
+                                    source=args.source, report=args.report, grey_is_closed=not args.ignore_colour)
+        for f in am.findings(args.state):
+            print(f"{f.key:<18} {f.severity:<9} {f.state:<15} {f.due or '':<11} {f.title}")
+        return 0
+    if args.command == "report":
+        if args.report_command == "import":
+            return _import_report(am, args)
+        for x in am.reports():
+            print(f"{x.id}  {x.kind:<12} {x.period_end or '':<11} {(x.subject or {}).get('label') or '':<24} {x.title}")
+        return 0
     if args.command == "overview":
         _print(am.overview(args.days))
         return 0
     if args.command == "export":
         text = csv_text(am.export_rows(), am.EXPORT_COLUMNS)
         if args.out:
-            with open(args.out, "w", encoding="utf-8-sig", newline="") as f:
-                f.write(text)
+            with open(args.out, "w", encoding="utf-8-sig", newline="") as out:
+                out.write(text)
         else:
             sys.stdout.write(text)
         am.record_event("EXPORT", "controls", None, {"format": "csv"})

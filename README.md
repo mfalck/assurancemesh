@@ -51,7 +51,7 @@ The database is `assurancemesh.db` here (`ASSURANCEMESH_DB` for another, or Post
 ### The desktop program
 
 ```powershell
-py -m pip install -e ".[gui]"
+py -m pip install -e ".[gui,pdf]"
 py -m assurancemesh.cli gui
 ```
 
@@ -63,14 +63,16 @@ database as the command line; its address is shown at the bottom left.
 - **Needs attention:** what is late, does not work or must be looked at again. Double-click a row to open it.
 - **Findings:** their state and deadline, the evidence they are closed on, and accepted risks.
 - **Reports and evidence:** register where they are kept, and record what a review found.
-- **From Excel:** choose a workbook, see what each row becomes, and store it. Columns that are not recognised are chosen
-  by hand.
+- **Reports, "From PDF…":** reads an assurance report, and shows what it found for you to correct before it is stored.
+- **Controls from Excel** and **Findings from Excel:** choose a workbook, see what each row becomes, and store it. Columns
+  that are not recognised are chosen by hand.
 
 What a test or a report shows is never turned into a conclusion: the result and the conclusion start as not chosen or
-not assessed. References to ContractMesh's services and suppliers are shown, and are recorded over the API.
+not assessed. References to ContractMesh's services and suppliers are shown, and are recorded over the API; a report
+read from PDF gets its supplier in the form.
 
-Reports are not read from PDF, nor findings from Excel: RiskMesh can do both, but does not store them once AssuranceMesh
-owns them. The command line adds, imports and lists controls; everything can be recorded over the API.
+The command line adds, imports and lists controls, and imports and lists findings and reports. Files are read by the
+desktop program and the command line, not over the API; everything can be recorded over the API.
 
 ### Controls from Excel
 
@@ -96,6 +98,55 @@ second stores the new controls, all or none.
 - **Rows that cannot be used** stop the import, unless `--skip-errors` leaves them out.
 
 The workbook is not kept; the audit log has its name and SHA-256.
+
+### Findings from Excel
+
+```powershell
+py -m assurancemesh.cli finding import D:\fund.xlsx --prefix AUD-2026 --found-on 2026-02-01
+py -m assurancemesh.cli finding import D:\fund.xlsx --prefix AUD-2026 --found-on 2026-02-01 --apply
+```
+
+An auditor's or a tester's list, a row per finding. As for controls, the first command writes nothing, and `--sheet`,
+`--column`, `--update --reason` and `--skip-errors` work the same way.
+
+- **What it needs:** a title, and one more column that is recognised: number, description, recommendation, comment,
+  severity, status, found on, deadline, owner, control or source, in English or Danish.
+- **Prefix:** numbers in such lists are often 1, 2, 3. The prefix says which list they are from, so `1` becomes
+  `AUD-2026-1`. Use the same prefix for the next edition of the list, and it finds its own findings. A row without a
+  number gets the next one.
+- **Closed** in the list, in words or as a grey row, is stored as remedied: closing a finding here needs evidence.
+  `--ignore-colour` when grey means something else. **Accepted** is not stored before it is recorded who accepted the
+  risk, and until when. The list never moves a finding back, and a closed finding is not changed.
+- **Control:** found by its number, its title or an ISO 27001 reference such as `A.8.13` that only one control has. If
+  not, the text is kept in the description.
+- **Dates:** `2026-03-31`, `31.3.2026` or a date cell. `03/04/2026` could be either of two and is left out.
+- `--report` ties the findings to an assurance report, by its id from `report list`.
+
+### Assurance reports from PDF
+
+```powershell
+py -m pip install -e ".[pdf]"
+py -m assurancemesh.cli report read D:\soc2.pdf --out D:\draft.json
+py -m assurancemesh.cli report import D:\draft.json
+py -m assurancemesh.cli report import D:\draft.json --apply
+```
+
+The first line is run once. ISAE 3402, ISAE 3000 and SOC 1, 2 and 3 are recognised, in English and Danish. The PDF is
+read on this computer; nothing is sent.
+
+1. `report read` writes a **draft**: kind and type, period, opinion, issuer, the tested controls with their results, and
+   what you must do yourself. It says which page each came from. What it does not find is empty, with a note.
+2. **Compare the draft with the report and correct it.** Every firm lays its reports out differently, so the reading can
+   be wrong. Write where the approved copy is kept (`reference`) and the supplier: its id in ContractMesh, or only its
+   name when AssuranceMesh knows it. For each tested control, `deviation` is `true`, `false`, or `null` when the result
+   does not say it clearly.
+3. `report import` says what is missing and what it would store, and `--apply` stores it. Each tested control with an
+   exception becomes an exception on the report and a finding, numbered with `finding_prefix`; without a prefix no
+   findings are made.
+
+The report is stored as not reviewed: what it shows for your controls is concluded afterwards. The PDF is not kept; the
+audit log has its name and SHA-256. The draft holds text from the report: delete it when you are done. A scanned PDF has
+no text and is refused, as is one over 20 MB or 600 pages.
 
 ## What other programs read
 

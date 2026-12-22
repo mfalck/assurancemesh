@@ -16,13 +16,14 @@ from PySide6.QtWidgets import (
     QFormLayout,
     QHBoxLayout,
     QLineEdit,
+    QProgressDialog,
     QSplitter,
     QTextBrowser,
     QVBoxLayout,
     QWidget,
 )
 
-from .. import import_controls as imp
+from .. import import_controls, import_findings, report_pdf, sheets
 from ..service import AssuranceMesh
 from . import dialogs
 from .i18n import tr, tr_message
@@ -48,6 +49,7 @@ from .widgets import (
     Table,
     button,
     choice,
+    day_of,
     guarded,
     label,
     listing,
@@ -116,7 +118,7 @@ class ListPage(Page):
         self.search.setClearButtonEnabled(True)
         self.filters = list(filters)
         self.new = button(new[0], new[1], primary=True)
-        bar = QHBoxLayout()
+        bar = self.bar = QHBoxLayout()
         bar.addWidget(self.search, 1)
         for w in (*self.filters, self.new):
             bar.addWidget(w)
@@ -428,6 +430,37 @@ class ReportsPage(ListPage):
             tr("Search title and issuer"), [self.kind],
             (tr("New report"), lambda: self.add(dialogs.ReportForm(self, self.am))),
             [(tr("Review…"), lambda: self.ask(dialogs.ReportReviewForm(self, self.am, self.chosen())))])
+        self.pdf = button(tr("From PDF…"), self.choose_pdf)
+        self.bar.addWidget(self.pdf)
+
+    def choose_pdf(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(self, tr("From PDF…"), "", tr("PDF files") + " (*.pdf)")
+        if path:
+            self.open_pdf(path)
+
+    def open_pdf(self, path: str) -> None:
+        """Reads a report, which can take minutes and be stopped, and shows the draft to be corrected."""
+        wait = QProgressDialog(tr("Reading the PDF…"), tr("Cancel"), 0, 0, self)
+        wait.setWindowTitle(tr("From PDF…"))
+        wait.setWindowModality(Qt.WindowModality.WindowModal)
+        wait.setMinimumDuration(500)
+
+        def progress(done: int, total: int) -> None:
+            wait.setMaximum(total)
+            wait.setValue(done)                 # also lets the window be drawn, and Cancel be clicked
+            if wait.wasCanceled():
+                raise InterruptedError
+
+        def read() -> Optional[Dict[str, Any]]:
+            try:
+                return report_pdf.extract(read_at_most(path, report_pdf.MAX_BYTES, "The PDF"), path, progress)
+            except InterruptedError:
+                return None
+            finally:
+                wait.reset()
+        ok, draft = guarded(self, read)
+        if ok and draft is not None:
+            self.add(dialogs.ReportDraftForm(self, self.am, draft))
 
     def read(self) -> List[Any]:
         self.controls = {c.id: f"{c.key} {c.title}" for c in self.am.controls()}
@@ -597,14 +630,18 @@ class AttentionPage(Page):
 ACTIONS = {"create": "New", "change": "Changed", "same": "As before", "skip": "Skipped", "error": "Cannot be used"}
 
 
-class ImportPage(Page):
-    def __init__(self, am: AssuranceMesh):
-        super().__init__(am, tr("From Excel"), tr(
-            "Reads controls from a workbook. You see what every row becomes before anything is stored."))
+class WorkbookPage(Page):
+    """What each row of a workbook would become, and storing it. The subclasses say what kind of list it is."""
+    kind: Any                                             # import_controls or import_findings
+    needed: Tuple[str, ...]                               # the columns that must be there
+    names: Dict[str, str]                                 # what the fields are called
+
+    def __init__(self, am: AssuranceMesh, title: str, intro: str):
+        super().__init__(am, title, intro)
         self.content: Optional[bytes] = None
         self.filename = ""
-        self.sheet: Optional[imp.Sheet] = None
-        self.items: List[imp.Item] = []
+        self.sheet: Optional[sheets.Sheet] = None
+        self.items: List[sheets.Item] = []
         self.file = label(tr("No file chosen"), "muted")
         self.pick = button(tr("Choose file…"), self.choose_file, primary=True)
         self.columns = button(tr("Choose columns…"), self.choose_columns)
@@ -613,11 +650,9 @@ class ImportPage(Page):
             bar.addWidget(w)
         bar.addWidget(self.file, 1)
         self.body.addLayout(bar)
-        form = QFormLayout()
-        self.framework = QLineEdit()
-        self.framework.setPlaceholderText(tr("e.g. ISO/IEC 27001:2022, when the references do not say it themselves"))
-        form.addRow(tr("Framework"), self.framework)
-        self.body.addLayout(form)
+        self.form = QFormLayout()
+        self.body.addLayout(self.form)
+        self.offer_options()
         self.read_from = label("", "muted")
         self.body.addWidget(self.read_from)
         self.table = Table([tr("Row"), tr("What happens"), tr("Number"), tr("Title"), tr("Look at")], stretch=3)
@@ -632,7 +667,7 @@ class ImportPage(Page):
         self.update_changed = QCheckBox()
         self.skip_errors = QCheckBox()
         self.reason = QLineEdit()
-        self.reason.setPlaceholderText(tr("Why they change, e.g. New control catalogue, version 1.3"))
+        self.reason.setPlaceholderText(self.why())
         self.summary = label()
         self.store_button = button(tr("Store"), self.store, primary=True)
         line = QHBoxLayout()
@@ -644,11 +679,34 @@ class ImportPage(Page):
         end.addWidget(self.summary, 1)
         end.addWidget(self.store_button)
         self.body.addLayout(end)
-        self.framework.editingFinished.connect(self.preview)
         self.table.itemSelectionChanged.connect(self.show_detail)
         self.update_changed.toggled.connect(self.show_choices)
         self.skip_errors.toggled.connect(self.show_choices)
         self.reason.textChanged.connect(self.show_choices)
+
+    def offer_options(self) -> None:
+        """What a person says about the whole list, above the table."""
+        raise NotImplementedError
+
+    def options(self) -> Dict[str, Any]:
+        raise NotImplementedError
+
+    def why(self) -> str:
+        """An example of a reason to change what is here."""
+        raise NotImplementedError
+
+    def counted(self, n: Dict[str, int]) -> str:
+        raise NotImplementedError
+
+    def stored(self, result: Dict[str, Any]) -> str:
+        raise NotImplementedError
+
+    def details(self, item: sheets.Item) -> List[str]:
+        """All of a row that is new or as before."""
+        raise NotImplementedError
+
+    def shown(self, f: str, value: Any) -> str:
+        raise NotImplementedError
 
     def forget(self) -> None:
         self.content, self.sheet, self.items = None, None, []
@@ -664,7 +722,7 @@ class ImportPage(Page):
             self.open_file(path)
 
     def open_file(self, path: str) -> None:
-        ok, content = guarded(self, lambda: read_at_most(path, imp.MAX_BYTES, "The workbook"))
+        ok, content = guarded(self, lambda: read_at_most(path, sheets.MAX_BYTES, "The workbook"))
         if not ok:
             return
         self.forget()
@@ -676,7 +734,7 @@ class ImportPage(Page):
         content = self.content
         if content is None:
             return
-        ok, found = guarded(self, lambda: imp.read(content, self.filename, sheet, columns))
+        ok, found = guarded(self, lambda: self.kind.read(content, self.filename, sheet, columns))
         self.sheet = found if ok else None
         self.update_changed.setChecked(False)
         self.skip_errors.setChecked(False)
@@ -686,26 +744,24 @@ class ImportPage(Page):
         content = self.content
         if content is None:
             return
-        ok, sheets = guarded(self, lambda: imp.headers(content))
+        ok, found = guarded(self, lambda: sheets.headers(content))
         if ok:
-            form = dialogs.ColumnsForm(self, sheets, self.sheet.name if self.sheet else None,
-                                       self.sheet.columns if self.sheet else {})
+            form = dialogs.ColumnsForm(self, found, self.sheet.name if self.sheet else None,
+                                       self.sheet.columns if self.sheet else {}, self.kind.FIELDS,
+                                       self.needed, self.names)
             if form.exec():
                 self.read_sheet(*form.result_value)
-
-    def options(self) -> Dict[str, Any]:
-        return {"framework": words_of(self.framework)}
 
     def preview(self, *_: Any) -> None:
         sheet, self.items = self.sheet, []
         if sheet is not None:
-            ok, items = guarded(self, lambda: imp.plan(self.am, sheet, **self.options()))
+            ok, items = guarded(self, lambda: self.kind.plan(self.am, sheet, **self.options()))
             self.items = items if ok else []
         self.columns.setEnabled(self.content is not None)
         self.read_from.setText("")
         if sheet is not None:
             text = tr("Sheet {sheet}, headers in row {row}. Read: {columns}.", sheet=sheet.name, row=sheet.header_row,
-                      columns=", ".join(f"{tr(dialogs.FIELD_NAMES[f])} ({h})" for f, h in sheet.columns.items()))
+                      columns=", ".join(f"{tr(self.names[f])} ({h})" for f, h in sheet.columns.items()))
             if sheet.unused:
                 text += " " + tr("Not read: {columns}.", columns=", ".join(sheet.unused))
             self.read_from.setText(text)
@@ -716,9 +772,8 @@ class ImportPage(Page):
         self.show_detail()
         self.show_choices()
 
-    @staticmethod
-    def remarks(i: imp.Item) -> List[str]:
-        changes = [tr("changes: {fields}", fields=", ".join(tr(dialogs.FIELD_NAMES[f]) for f in i.changes))
+    def remarks(self, i: sheets.Item) -> List[str]:
+        changes = [tr("changes: {fields}", fields=", ".join(tr(self.names[f]) for f in i.changes))
                    ] if i.changes else []
         return [*(tr_message(x) for x in (*i.problems, *i.warnings)), *changes]
 
@@ -729,24 +784,11 @@ class ImportPage(Page):
             return
         out = [noted(tr_message(x), "#b45309") for x in (*item.problems, *item.warnings)]
         for f, (old, new) in item.changes.items():
-            out += [heading(tr(dialogs.FIELD_NAMES[f])), noted(tr("Before: {value}", value=self.shown(f, old))),
+            out += [heading(tr(self.names[f])), noted(tr("Before: {value}", value=self.shown(f, old))),
                     wording(tr("Now: {value}", value=self.shown(f, new)))]
-        if not item.changes and item.fields.get("description"):
-            refs = dialogs.reference_text(item.fields.get("framework_refs")).splitlines()
-            out += [heading(tr("What it does")), wording(item.fields["description"]),
-                    listing([(tr("References"), ", ".join(refs))])]
+        if not item.changes:
+            out += self.details(item)
         self.detail.setHtml("".join(out))
-
-    @staticmethod
-    def shown(f: str, value: Any) -> str:
-        if value is None:
-            return tr("nothing")
-        if f == "framework_refs":
-            return ", ".join(dialogs.reference_text(value).splitlines()) or tr("nothing")
-        if f == "automated":
-            return tr("Yes") if value else tr("No")
-        names = {"kind": KIND, "frequency": FREQUENCY}.get(f)
-        return tr(names[value]) if names else str(value)
 
     def counts(self) -> Dict[str, int]:
         return {a: sum(1 for i in self.items if i.action == a) for a in ACTIONS}
@@ -759,8 +801,7 @@ class ImportPage(Page):
         self.skip_errors.setVisible(n["error"] > 0)
         self.skip_errors.setText(tr("Leave out the {n} rows that cannot be used", n=n["error"]))
         update = n["change"] > 0 and self.update_changed.isChecked()
-        self.summary.setText(tr("{create} new, {change} changed, {same} as before, {skip} without a description, "
-                                "{error} that cannot be used", **n) if self.items else "")
+        self.summary.setText(self.counted(n) if self.items else "")
         self.store_button.setEnabled(bool((n["create"] or update) and (not n["error"] or self.skip_errors.isChecked())
                                           and (not update or words_of(self.reason))))
 
@@ -770,19 +811,129 @@ class ImportPage(Page):
             return
         update = self.update_changed.isVisibleTo(self) and self.update_changed.isChecked()
         skip = self.skip_errors.isVisibleTo(self) and self.skip_errors.isChecked()
-        ok, result = guarded(self, lambda: imp.apply(self.am, sheet, update=update,
-                                                     reason=words_of(self.reason) if update else None,
-                                                     skip_errors=skip, **self.options()))
+        ok, result = guarded(self, lambda: self.kind.apply(self.am, sheet, update=update,
+                                                           reason=words_of(self.reason) if update else None,
+                                                           skip_errors=skip, **self.options()))
         if ok:
             self.update_changed.setChecked(False)
             self.skip_errors.setChecked(False)
             self.changed.emit()
             self.preview()
-            self.summary.setText(tr("Stored: {created} new, {changed} changed, {new_versions} with a new description. "
-                                    "{left_out} rows were left out.", **result))
+            self.summary.setText(self.stored(result))
+
+
+class ControlsImportPage(WorkbookPage):
+    kind, needed, names = import_controls, ("key", "description"), dialogs.FIELD_NAMES
+
+    def __init__(self, am: AssuranceMesh):
+        super().__init__(am, tr("Controls from Excel"), tr(
+            "Reads controls from a workbook. You see what every row becomes before anything is stored."))
+
+    def offer_options(self) -> None:
+        self.framework = QLineEdit()
+        self.framework.setPlaceholderText(tr("e.g. ISO/IEC 27001:2022, when the references do not say it themselves"))
+        self.framework.editingFinished.connect(self.preview)
+        self.form.addRow(tr("Framework"), self.framework)
+
+    def options(self) -> Dict[str, Any]:
+        return {"framework": words_of(self.framework)}
+
+    def why(self) -> str:
+        return tr("Why they change, e.g. New control catalogue, version 1.3")
+
+    def counted(self, n: Dict[str, int]) -> str:
+        return tr("{create} new, {change} changed, {same} as before, {skip} without a description, "
+                  "{error} that cannot be used", **n)
+
+    def stored(self, result: Dict[str, Any]) -> str:
+        return tr("Stored: {created} new, {changed} changed, {new_versions} with a new description. "
+                  "{left_out} rows were left out.", **result)
+
+    def details(self, item: sheets.Item) -> List[str]:
+        if not item.fields.get("description"):
+            return []
+        refs = dialogs.reference_text(item.fields.get("framework_refs")).splitlines()
+        return [heading(tr("What it does")), wording(item.fields["description"]),
+                listing([(tr("References"), ", ".join(refs))])]
+
+    def shown(self, f: str, value: Any) -> str:
+        if value is None:
+            return tr("nothing")
+        if f == "framework_refs":
+            return ", ".join(dialogs.reference_text(value).splitlines()) or tr("nothing")
+        if f == "automated":
+            return tr("Yes") if value else tr("No")
+        names = {"kind": KIND, "frequency": FREQUENCY}.get(f)
+        return tr(names[value]) if names else str(value)
+
+
+class FindingsImportPage(WorkbookPage):
+    kind, needed, names = import_findings, ("title",), dialogs.FINDING_NAMES
+
+    def __init__(self, am: AssuranceMesh):
+        super().__init__(am, tr("Findings from Excel"), tr(
+            "Reads an auditor's or a tester's list of findings. You see what every row becomes before anything is "
+            "stored. A finding that the list says is closed is stored as remedied, until someone names the evidence."))
+
+    def offer_options(self) -> None:
+        self.prefix, self.found_on = QLineEdit(), QLineEdit()
+        self.prefix.setPlaceholderText(tr("says which list a number is from: AUD-2026 gives AUD-2026-1"))
+        self.found_on.setPlaceholderText(tr("the date of the list, for rows that do not say when it was found"))
+        self.source = choice(SOURCE, "EXTERNAL_AUDIT")
+        self.report = QComboBox()
+        self.grey = QCheckBox(tr("A grey row is a closed finding"))
+        self.grey.setChecked(True)
+        for name, field in ((tr("Prefix"), self.prefix), (tr("Found on"), self.found_on), (tr("Source"), self.source),
+                            (tr("From the report"), self.report), ("", self.grey)):
+            self.form.addRow(name, field)
+        for line in (self.prefix, self.found_on):
+            line.editingFinished.connect(self.preview)
+        self.source.activated.connect(self.preview)
+        self.report.activated.connect(self.preview)
+        self.grey.toggled.connect(self.preview)
+
+    def refresh(self) -> None:
+        ok, reports = guarded(self, self.am.reports)
+        chosen = self.report.currentData()
+        self.report.clear()
+        self.report.addItem(tr("No report"), None)
+        for r in reports if ok else []:
+            self.report.addItem(r.title, r.id)
+        self.report.setCurrentIndex(max(0, self.report.findData(chosen)))
+        self.controls = {c.id: f"{c.key} {c.title}" for c in self.am.controls()} if ok else {}
+        super().refresh()
+
+    def options(self) -> Dict[str, Any]:
+        return {"prefix": words_of(self.prefix), "found_on": day_of(self.found_on, tr("Found on")),
+                "source": self.source.currentData(), "report": self.report.currentData(),
+                "grey_is_closed": self.grey.isChecked()}
+
+    def why(self) -> str:
+        return tr("Why they change, e.g. The auditor's list of March")
+
+    def counted(self, n: Dict[str, int]) -> str:
+        return tr("{create} new, {change} changed, {same} as before, {skip} without a title, "
+                  "{error} that cannot be used", **n)
+
+    def stored(self, result: Dict[str, Any]) -> str:
+        return tr("Stored: {created} new, {changed} changed. {left_out} rows were left out.", **result)
+
+    def details(self, item: sheets.Item) -> List[str]:
+        rows = [(tr(self.names[f]), self.shown(f, item.fields[f])) for f in (
+            "severity", "state", "control_id", "owner", "found_on", "due", "source") if item.fields.get(f)]
+        return [wording(item.fields.get("description")), listing(rows)]
+
+    def shown(self, f: str, value: Any) -> str:
+        if value is None:
+            return tr("nothing")
+        if f == "control_id":
+            return self.controls.get(value, str(value))
+        names = {"severity": SEVERITY, "state": FINDING_STATE, "source": SOURCE}.get(f)
+        return tr(names[value]) if names else str(value)
 
 
 PAGES: Tuple[Tuple[str, str, Callable[[AssuranceMesh], Page]], ...] = (
     ("control", "Controls", ControlsPage), ("attention", "Needs attention", AttentionPage),
     ("finding", "Findings", FindingsPage), ("report", "Reports", ReportsPage), ("evidence", "Evidence", EvidencePage),
-    ("import", "From Excel", ImportPage))
+    ("import", "Controls from Excel", ControlsImportPage),
+    ("import_findings", "Findings from Excel", FindingsImportPage))

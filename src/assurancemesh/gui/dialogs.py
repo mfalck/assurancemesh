@@ -1,13 +1,13 @@
 """The forms: a control and its descriptions, implementations, tests, assessments, findings, reports and evidence.
 What a person concludes is never filled in for them."""
 
-from typing import Any, Dict, Iterable, List, Optional
+from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
-from PySide6.QtWidgets import QCheckBox, QComboBox, QLineEdit, QWidget
+from PySide6.QtWidgets import QCheckBox, QComboBox, QHBoxLayout, QLineEdit, QWidget
 
-from .. import import_controls as imp
+from .. import import_report
 from ..service import AssuranceMesh
-from .i18n import tr
+from .i18n import tr, tr_message
 from .widgets import (
     ACCEPTANCE,
     CONCLUSION,
@@ -30,6 +30,7 @@ from .widgets import (
     Ticks,
     button,
     day_of,
+    label,
     lines_of,
     natural,
     number_of,
@@ -382,6 +383,88 @@ class ReportForm(Form):
             scope=words_of(self.scope))
 
 
+class ReportDraftForm(Form):
+    """What was read from a report's PDF, for a person to correct before it is stored."""
+
+    def __init__(self, parent: Optional[QWidget], am: AssuranceMesh, draft: Dict[str, Any]):
+        super().__init__(parent, tr("Report from PDF"), tr(
+            "Compare with the report: the reading can be wrong. Only what is written here is stored, not the PDF."))
+        self.setMinimumWidth(820)
+        self.am, self.draft, d = am, draft, draft
+        self.form.addRow(tr("Look at"), label("\n".join(tr_message(x) for x in d["notes"]) or tr("nothing"), "muted"))
+        self.title = self.line(tr("Title"), d["title"])
+        self.kind = self.pick(tr("Kind"), REPORT_KIND, d["kind"], tr("Choose"))
+        self.type = self.pick(tr("Type 1 or 2"), REPORT_TYPE, d["report_type"], tr("Choose"))
+        self.opinion = self.pick(tr("Opinion"), OPINION, d["opinion"], tr("Choose"))
+        self.issuer = self.line(tr("Issued by"), d["issuer"], tr("the auditor"))
+        self.reference = self.line(tr("Where it is kept"), None, tr("e.g. a case number or an address"))
+        self.supplier = QComboBox()
+        self.supplier.addItem(tr("No supplier"), None)
+        for name, supplier_id in import_report.suppliers(am):
+            self.supplier.addItem(name, supplier_id)
+        self.form.addRow(tr("Supplier"), self.supplier)
+        self.supplier_id, self.supplier_name = self._pair(tr("Or a new supplier"), None, tr("its id in ContractMesh"),
+                                                          None, tr("its name"))
+        day = tr("a date, e.g. 2026-03-31")
+        self.start, self.end = self._pair(tr("Covers from and to"), d["period_start"], day, d["period_end"], day)
+        self.issued, self.expires = self._pair(tr("Issued and expires"), d["issued"], tr("issued on"), d["expires"],
+                                               tr("expires on"))
+        self.carve_outs = self.words(tr("Left out"), None, tr("subservice organisations it does not cover"), 40)
+        self.own = self.words(tr("What you must do yourself"), "\n".join(d["user_entity_controls"]),
+                              tr("one on each line"), 60)
+        self.tested = Ticks(110)
+        rank = {None: 0, True: 1, False: 2}          # what must be looked at comes first
+        for n, c in sorted(enumerate(d["tested_controls"]), key=lambda x: rank[x[1]["deviation"]]):
+            said = " ".join(x for x in (c["reference"], c["control"]) if x)
+            unclear = tr("Unclear") + " · " if c["deviation"] is None else ""
+            at = tr("page {n}", n=c["page"])
+            self.tested.offer(f"{unclear}{at} · {said}: {c['result']}", n, bool(c["deviation"]))
+        self.form.addRow(tr("Tick those with an exception"), self.tested)
+        self.prefix = self.line(tr("Prefix of the findings"), d["finding_prefix"],
+                                tr("empty: no findings are made of the exceptions"))
+        for name, field in (("kind", self.kind), ("report_type", self.type), ("opinion", self.opinion),
+                            ("issuer", self.issuer), ("period", self.start), ("period", self.end),
+                            ("carve_outs", self.carve_outs)):
+            if at := d["found"].get(name):
+                field.setToolTip(tr("Read on page {n}", n=at["page"]))
+
+    def _pair(self, name: str, first: Any, hint: str, second: Any, other: str) -> Tuple[QLineEdit, QLineEdit]:
+        """Two fields on one line: the form must fit a small screen."""
+        row, out = QHBoxLayout(), (QLineEdit(first or ""), QLineEdit(second or ""))
+        for field, text in zip(out, (hint, other), strict=True):
+            field.setPlaceholderText(text)
+            field.setAccessibleName(f"{name}: {text}")
+            row.addWidget(field)
+        self.form.addRow(name, row)
+        return out
+
+    def reviewed(self) -> Dict[str, Any]:
+        """The draft as it is corrected here."""
+        ticked = set(self.tested.ticked())
+        days = {name: day_of(field, tr(what)) for name, field, what in (
+            ("period_start", self.start, "Covers from"), ("period_end", self.end, "Covers to"),
+            ("issued", self.issued, "Issued on"), ("expires", self.expires, "Expires"))}
+        new = words_of(self.supplier_id) or words_of(self.supplier_name)
+        supplier = ({"id": words_of(self.supplier_id), "label": words_of(self.supplier_name)} if new else
+                    {"id": self.supplier.currentData(), "label": self.supplier.currentText()}
+                    if self.supplier.currentData() else None)
+        return {**self.draft, **days, "title": words_of(self.title), "kind": self.kind.currentData(),
+                "report_type": self.type.currentData(), "opinion": self.opinion.currentData(),
+                "issuer": words_of(self.issuer), "reference": words_of(self.reference), "supplier": supplier,
+                "carve_outs": words_of(self.carve_outs), "user_entity_controls": lines_of(self.own),
+                "finding_prefix": words_of(self.prefix),
+                "tested_controls": [{**c, "deviation": n in ticked}      # the person has decided the unclear ones
+                                    for n, c in enumerate(self.draft["tested_controls"])]}
+
+    def save(self) -> Any:
+        draft = self.reviewed()
+        problems = import_report.plan(self.am, draft).problems
+        if problems:
+            raise ValueError("\n".join(tr_message(p) for p in problems))
+        report_id = import_report.apply(self.am, draft)["report"]
+        return next(r for r in self.am.reports() if r.id == report_id)
+
+
 class ReportReviewForm(Form):
     """What a report shows for our controls, by someone who read it."""
 
@@ -454,22 +537,29 @@ class EvidenceReviewForm(Form):
 FIELD_NAMES = {
     "key": "Number", "title": "Title", "description": "What it does", "objective": "Objective", "kind": "Kind",
     "frequency": "How often", "automated": "Automated", "owner": "Owner", "references": "References",
-    "framework_refs": "References", "notes": "Notes"}
+    "framework_refs": "References", "notes": "Notes", "recommendation": "Recommendation", "comment": "Comment",
+    "severity": "Severity", "state": "State", "found_on": "Found on", "due": "Deadline", "control": "Control",
+    "control_id": "Control", "source": "Source"}
+
+FINDING_NAMES = {**FIELD_NAMES, "description": "Description"}
 
 
 class ColumnsForm(Form):
     """Which sheet and columns are read, when they are not recognised or not the right ones."""
 
     def __init__(self, parent: Optional[QWidget], sheets: Dict[str, List[str]], sheet: Optional[str],
-                 columns: Dict[str, str]):
-        super().__init__(parent, tr("Choose columns"), tr("The number and what the control does are needed."))
+                 columns: Dict[str, str], fields: Sequence[str], needed: Sequence[str],
+                 names: Dict[str, str]):
+        super().__init__(parent, tr("Choose columns"), tr("These are needed: {fields}.", fields=", ".join(
+            tr(names[f]) for f in needed)))
+        self.needed, self.names = needed, names
         self.save_button.setText(tr("Use"))
         self.sheets = sheets
         self.sheet = QComboBox()
         self.sheet.addItems(list(sheets))
         self.sheet.setCurrentText(sheet or "")
         self.form.addRow(tr("Sheet"), self.sheet)
-        self.columns = {f: self.pick(tr(FIELD_NAMES[f]), {}) for f in imp.FIELDS}
+        self.columns = {f: self.pick(tr(names[f]), {}) for f in fields}
         self._headers(columns)
         self.sheet.currentTextChanged.connect(lambda _: self._headers({}))
 
@@ -483,8 +573,9 @@ class ColumnsForm(Form):
 
     def save(self) -> Any:
         columns = {f: box.currentData() for f, box in self.columns.items()}
-        if not columns["key"] or not columns["description"]:
-            raise ValueError(tr("Choose the columns with the number and what the control does."))
+        lacking = [tr(self.names[f]) for f in self.needed if not columns[f]]
+        if lacking:
+            raise ValueError(tr("Choose the columns for: {fields}.", fields=", ".join(lacking)))
         chosen = [h for h in columns.values() if h]
         if len(set(chosen)) < len(chosen):
             raise ValueError(tr("A column is chosen twice."))
