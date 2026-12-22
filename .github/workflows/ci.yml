@@ -10,10 +10,6 @@ on:
 permissions:
   contents: read
 
-env:
-  # CoreMesh is not on PyPI yet: install the release this version is tested with
-  COREMESH: "coremesh[sql,http] @ git+https://github.com/mfalck/coremesh@main"
-
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -25,7 +21,7 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
           python-version: ${{ matrix.python-version }}
-      - run: pip install "$COREMESH" -e ".[dev]"
+      - run: pip install -e ".[dev]"
       - run: python -m ruff check src tests
       - run: python -m mypy
       - run: python -m pytest -q -rf
@@ -38,5 +34,5 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
           python-version: "3.13"
-      - run: pip install "$COREMESH" -e ".[postgres]" "pip-audit==2.10.1"
+      - run: pip install -e ".[postgres]" "pip-audit==2.10.1"
       - run: pip-audit --skip-editable --vulnerability-service osv
