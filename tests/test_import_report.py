@@ -79,7 +79,8 @@ def test_a_danish_report_becomes_a_draft(pdfs):
     ("No exceptions noted.", False), ("No exceptions were noted", False), ("0 of 25 failed", False),
     ("No exceptions noted, except for 2 of 25 requests.", True), ("No deviations noted; however, one was late.", None),
     ("Ingen afvigelser, dog var en forsinket", None), ("3 ud af 25 manglede", True), ("Deviation noted.", True),
-    ("One review was late.", None), ("", None), (None, None)])
+    ("No exceptions noted, though one was late.", None), ("Ingen afvigelser ud over en forsinket.", None),
+    ("No exceptions or deviations were noted.", False), ("One review was late.", None), ("", None), (None, None)])
 def test_only_a_clear_result_is_read_as_one(result, expected):
     assert report_pdf.deviates(result) is expected
 
@@ -90,10 +91,21 @@ def test_only_a_clear_result_is_read_as_one(result, expected):
      "QUALIFIED"), ("Except for the matter above, in our opinion it was suitable.", "QUALIFIED"),
     ("In our opinion it was suitable. We do not express an opinion on Section V.", "UNQUALIFIED"),
     ("Efter vores opfattelse er den dækkende. Vi afstår fra at udtrykke en konklusion om afsnit 5.", "UNQUALIFIED"),
+    ("Efter vores opfattelse var materialet for lidt. Grundlag for manglende konklusion", "DISCLAIMER"),
+    ("Vi udtrykker derfor ingen konklusion.", "DISCLAIMER"),
     ("Accordingly, we do not express an opinion.", "DISCLAIMER"), ("Disclaimer of opinion", "DISCLAIMER"),
     ("In our opinion it was suitable. Tested except for the last month.", "UNQUALIFIED")])
 def test_an_unqualified_opinion_is_not_read_as_a_qualified_one(pdfs, text, opinion):
     assert report_pdf.extract(make_pdf([[text]]))["opinion"] == opinion
+
+
+@pytest.mark.parametrize("text", [
+    "In our opinion it was suitable. We do not express an opinion on Section V.",
+    "Efter vores opfattelse er den dækkende. Vi udtrykker ingen konklusion om afsnit 5."])
+def test_a_part_without_an_opinion_is_for_a_person_to_check(pdfs, text):
+    d = report_pdf.extract(make_pdf([[text]]))
+    assert d["opinion"] == "UNQUALIFIED" and d["found"]["opinion"] == {"page": 1, "sure": False}
+    assert any("no opinion on something (page 1)" in n for n in d["notes"])
 
 
 def test_what_is_not_found_is_empty_and_said(pdfs):
