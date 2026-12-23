@@ -48,6 +48,13 @@ py -m assurancemesh.cli serve                         # http://127.0.0.1:8200/ap
 
 The database is `assurancemesh.db` here (`ASSURANCEMESH_DB` for another, or PostgreSQL).
 
+People can sign in with the identity provider RiskMesh and ContractMesh use (OpenID Connect), so that they are
+the same `issuer|subject` in all three: set `ASSURANCEMESH_OIDC_ISSUER`, `_CLIENT_ID`, `_REDIRECT_URI`
+(`.../api/v1/auth/oidc/callback`) and `_ROLE_MAP` (e.g. `AssuranceMesh.Testers=editor`); see
+`src/assurancemesh/sso.py` for the rest. `/api/v1/auth/oidc/login` sends the browser to the provider, and the
+callback answers with a session token (`ams_...`, shown once) that lasts 8 hours. There are no users here: the
+role comes from the claims at each sign-in, and someone the map gives no role is refused, and the refusal logged.
+
 ### The desktop program
 
 ```powershell
@@ -173,7 +180,7 @@ be valid again. Backups are not encrypted. For PostgreSQL, use `pg_dump` and `pg
 ## Security
 
 As ContractMesh: a hash-chained audit log of every change and every refused request (`verify-audit`),
-API tokens kept as hashes and with an expiry, roles on every route (deny by default), CoreMesh's HTTP
+API tokens and single sign-on sessions kept as hashes and with an expiry, roles on every route (deny by default), CoreMesh's HTTP
 guards and correlation ids, and CSV exports that a spreadsheet does not run as formulas. See
 [SECURITY.md](SECURITY.md). ContractMesh's
 [security assessment](https://github.com/mfalck/contractmesh/blob/main/docs/security.md) covers both programs.
