@@ -39,6 +39,9 @@ def test_moving_and_syncing_back_changes_nothing_in_riskmesh(tmp_path):
 
     svc = RiskService(MemoryRepository())
     seed_demo(svc)
+    first = svc.repo.list(rm.Control)[0]
+    svc.update_control(first.id, iso_refs=[*first.iso_refs, "A.12.6.1", "CIS 11.2", "GDPR Art. 32", "NIS2 21.2.a",
+                                           "PR.AA-01", "Access policy 4.2"])
     data = svc.export_data()
     cm = ContractMesh(cdb.open_database(f"sqlite:///{tmp_path / 'cm.db'}"), actor="migration")
     am = AssuranceMesh(adb.open_database(f"sqlite:///{tmp_path / 'am.db'}"), actor="migration")
