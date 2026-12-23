@@ -7,13 +7,16 @@ No assessment is made up. RiskMesh recorded whether a control was implemented, n
 effectiveness, so every dimension starts NOT_ASSESSED. A finding closed or accepted in RiskMesh keeps that state,
 with a note that its evidence or decision details are in RiskMesh's history.
 
+A control test comes with who did it and how only when all of it can be read back as RiskMesh has it. Otherwise it
+is marked as recorded in RiskMesh, whose sync then keeps its own details, and the notes say what stayed there.
+
 Nothing is written unless asked (apply=True): first see what would happen, on a copy of the database.
 """
 
 import json
 import re
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from coremesh.errors import ValidationError
 from coremesh.files import read_at_most
@@ -26,6 +29,9 @@ IMPLEMENTATION = {"PLANNED": "PLANNED", "IN_PROGRESS": "IN_PROGRESS", "IMPLEMENT
                   "RETIRED": "RETIRED"}
 TEST_RESULT = {"PASSED": "PASSED", "FAILED": "FAILED", "PARTIAL": "PASSED_WITH_EXCEPTIONS"}
 TEST_METHOD = {"TEST": "REPERFORMANCE", "REVIEW": "INSPECTION", "AUDIT": "INSPECTION"}
+# RiskMesh's sync tells the kind of test from the method: one that says another kind would change it there
+METHODS_OF = {"TEST": ("REPERFORMANCE", "AUTOMATED"), "REVIEW": ("INSPECTION", "OBSERVATION", "INQUIRY"),
+              "AUDIT": ("INSPECTION", "OBSERVATION", "INQUIRY")}
 SOURCE = {"AUDIT": "EXTERNAL_AUDIT", "ISAE3402": "ASSURANCE_REPORT", "PENTEST": "PENETRATION_TEST",
           "INTERNAL": "INTERNAL_AUDIT", "SUPPLIER": "OTHER", "OTHER": "OTHER"}
 STATE = {"OPEN": "OPEN", "IN_PROGRESS": "IN_REMEDIATION", "CLOSED": "CLOSED", "ACCEPTED": "RISK_ACCEPTED"}
@@ -36,6 +42,7 @@ STAYS = ("frequency_reduction", "impact_reduction", "failure_rate", "annual_cost
          "stops_exposure", "technique_ids", "attack_mitigation_ids", "event_ids", "in_place")
 ISO_REF = re.compile(r"^(A\.)?\d+(\.\d+)*$")
 NO_DESCRIPTION = "(no description in RiskMesh)"   # RiskMesh's sync reads it back as no description
+RECORDED_THERE = "recorded in RiskMesh"           # who did a test: RiskMesh's sync then keeps its own details of it
 
 
 def read_export(path: str) -> Dict[str, Any]:
@@ -63,6 +70,44 @@ def _key(prefix: str, text: str, taken: set) -> str:
     return key
 
 
+def _count(value: Any) -> Optional[int]:
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
+
+
+def _how_tested(e: Dict[str, Any], result: str) -> Tuple[Dict[str, Any], List[str], List[str]]:
+    """How a control event was tested, as a ControlTest has it; what stays in RiskMesh; and what is assumed here."""
+    kind, stays, assumed = e.get("event_type") or "", [], []
+    how: Dict[str, Any] = {"method": TEST_METHOD.get(kind, "INSPECTION"), "dimension": "OPERATING_EFFECTIVENESS",
+                           "performed_by": RECORDED_THERE}
+    said = str(e.get("method") or "")
+    method = re.sub(r"[^A-Z]", "", said.upper())
+    if method in METHODS_OF.get(kind, ()):
+        how["method"] = method
+    else:
+        assumed.append("method")
+    if said and said != how["method"].lower():
+        stays.append("method")
+    if e.get("dimension") in models.DIMENSIONS:
+        how["dimension"] = e["dimension"]
+    else:
+        assumed.append("dimension")
+    # an unknown number of exceptions would be stored as none, and a test that passed has none
+    sample, exceptions = _count(e.get("sample_size")), _count(e.get("exceptions"))
+    if sample is not None and exceptions is not None and exceptions <= sample \
+            and not (result == "PASSED" and exceptions):
+        how.update(sample_size=sample, exceptions=exceptions)
+    else:
+        stays += [k for k in ("sample_size", "exceptions") if e.get(k) is not None]
+    if e.get("evidence"):
+        stays.append("evidence")         # where it is kept, in words: not a reference to evidence registered here
+    tester = str(e.get("tester") or "")
+    if tester and tester == tester.strip() and len(tester) <= 200 and not stays and not assumed:
+        how["performed_by"] = tester
+    elif tester:
+        stays.insert(0, "tester")
+    return how, stays, assumed
+
+
 def plan(am: AssuranceMesh, data: Dict[str, Any]) -> Dict[str, Any]:
     """What the import would make, and what is not moved (it stays in RiskMesh)."""
     with am.read() as s:
@@ -88,15 +133,26 @@ def plan(am: AssuranceMesh, data: Dict[str, Any]) -> Dict[str, Any]:
         stays = [k for k in STAYS if c.get(k) not in (None, "", [], 0)]
         if stays:
             out["not_moved"].append({"kind": "Control", "id": c["id"], "stays_in_riskmesh": stays})
+    names = {c["id"]: c.get("name") or c["id"] for c in data.get("controls", [])}
+    guessed = 0
     for e in data.get("control_events", []):
         result = TEST_RESULT.get(e.get("status") or "")
         if result is None:
             out["notes"].append(f"Control event {e['id']} is still in progress in RiskMesh: not moved.")
             continue
+        how, stays, assumed = _how_tested(e, result)
+        if e["id"] not in have[models.ControlTest]:
+            guessed += bool(assumed)
+            if stays:
+                out["notes"].append(f"{names.get(e['control_id'], e['control_id'])}, test of {_date(e.get('date'))}: "
+                                    f"{', '.join(stays)} not moved, see RiskMesh.")
         add(models.ControlTest, e["id"], {
-            "control_id": e["control_id"], "method": TEST_METHOD.get(e.get("event_type") or "", "INSPECTION"),
+            "control_id": e["control_id"], **how,
             "result": result, "performed_on": _date(e.get("date")) or _date(e.get("created_at")),
             "description": e.get("description")}, f"{e.get('event_type')} {e.get('date')}")
+    if guessed:
+        out["notes"].append(f"{guessed} control tests have a method or dimension that is assumed, not recorded: "
+                            f"they are marked '{RECORDED_THERE}'.")
     for f in data.get("findings", []):
         state = STATE.get(f.get("status") or "", "OPEN")
         reference = str(f.get("reference") or "").strip()
@@ -156,7 +212,6 @@ def apply(am: AssuranceMesh, data: Dict[str, Any]) -> Dict[str, Any]:
                     if name in ("performed_on", "found_on", "due", "closed_on", "period_start", "period_end", "issued"):
                         f[name] = date_of(f[name], name)
                 if kind == "ControlTest":
-                    f["performed_by"] = "recorded in RiskMesh"
                     f["performed_on"] = f["performed_on"] or today()
                     s.add(models.ControlTest(id=item["id"], **f))
                 elif kind == "Finding":

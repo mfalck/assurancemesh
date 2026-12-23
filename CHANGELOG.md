@@ -16,6 +16,8 @@
 
 ### Added
 
+- `import-riskmesh` moves who did a control test, its method, dimension, sample and exceptions, and its notes say what
+  stays in RiskMesh.
 - A desktop program (`assurancemesh gui`, the `gui` extra) in Danish and English: controls with their history, tests and
   conclusions, what needs attention, findings, assurance reports and evidence.
 - Controls from an Excel workbook (`assurancemesh control import`, and in the desktop program): first what each row would
