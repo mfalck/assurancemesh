@@ -450,6 +450,7 @@
  "No table of tested controls was found. Write the exceptions by hand.": "Der blev ikke fundet en tabel med testede kontroller. Skriv selv afvigelserne ind, når du gennemgår erklæringen.",
  "What you must do yourself (complementary user entity controls) was not found. Look for it in the report.": "Det, I selv skal gøre (komplementerende kontroller), blev ikke fundet. Se efter det i erklæringen.",
  "The period was not found.": "Perioden blev ikke fundet.",
+ "The auditor expresses no opinion on something (page {}). Check that it is only a part that was not examined.": "Revisor udtaler sig ikke om noget (side {}). Tjek, at det kun er en del, der ikke er undersøgt.",
  "The auditor's opinion was not found.": "Revisors konklusion blev ikke fundet.",
  "Who issued the report was not found.": "Det blev ikke fundet, hvem der har udstedt erklæringen.",
  "The report leaves out subservice organisations (page {}). Write which.": "Erklæringen udelader underleverandører (side {}). Skriv hvilke.",
