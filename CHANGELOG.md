@@ -25,6 +25,10 @@
 - Assurance reports from PDF (`assurancemesh report read` and `report import`, and "From PDF…" in the desktop program; the
   `pdf` extra): a draft that a person corrects before it is stored, with a finding for each exception.
 - `assurancemesh finding list` and `report list`.
+- Periods without proof that a recurring control ran: the finished months, quarters or years since it was implemented that
+  neither evidence nor a performed test covers, for each place it is implemented. In the overview, the API and the desktop
+  program, on the attention page and on the control. A missing period is to be looked into, and changes no conclusion.
+- Evidence that expires soon, beside the evidence that has expired.
 - Controls with versions and version-aware framework references; implementations for a service, system or
   supplier (references to ContractMesh).
 - Tests with method, period, population, sample and exceptions; assessments of design, implementation and

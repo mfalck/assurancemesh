@@ -8,7 +8,7 @@ open findings since, so a reader sees when a conclusion no longer fits what happ
 
 import contextlib
 import datetime as dt
-from typing import Any, ClassVar, Dict, Iterator, List, Optional, Sequence, Type, TypeVar
+from typing import Any, ClassVar, Dict, Iterable, Iterator, List, Optional, Sequence, Type, TypeVar
 
 from coremesh import caller as callers
 from coremesh import sql as audit_sql
@@ -20,7 +20,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from . import backup as backups
-from . import db, models
+from . import db, models, periods
 from .models import Assessment, AssuranceReport, Control, ControlTest, ControlVersion, Evidence, Finding, Implementation
 
 T = TypeVar("T", bound=models.Base)
@@ -182,16 +182,23 @@ class AssuranceMesh:
             out = [c for c in out if any(r["framework"] == framework for r in c.framework_refs or [])]
         return out
 
-    def control(self, control: str) -> Dict[str, Any]:
-        """A control with its whole history."""
+    def control(self, control: str, within_days: int = 30) -> Dict[str, Any]:
+        """A control with its whole history, the periods without proof that it ran, and its evidence that expires
+        soon."""
+        on = today()
         with self.read() as s:
             c = self._control(s, control)
 
             def rows(cls: Any) -> List[Any]:
                 return list(s.scalars(select(cls).where(cls.control_id == c.id).order_by(cls.created_at)))
-            return {"control": c, "versions": rows(ControlVersion), "implementations": rows(Implementation),
-                    "assessments": rows(Assessment), "tests": rows(ControlTest), "findings": rows(Finding),
-                    "reports": [r for r in s.scalars(select(AssuranceReport)) if c.id in (r.control_ids or [])]}
+            implementations, tests = rows(Implementation), rows(ControlTest)
+            evidence = [e for e in s.scalars(select(Evidence).order_by(Evidence.title))
+                        if c.id in (e.control_ids or [])]
+            return {"control": c, "versions": rows(ControlVersion), "implementations": implementations,
+                    "assessments": rows(Assessment), "tests": tests, "findings": rows(Finding),
+                    "reports": [r for r in s.scalars(select(AssuranceReport)) if c.id in (r.control_ids or [])],
+                    "missing_periods": periods.missing(c, implementations, tests, evidence, on),
+                    "evidence_expiring": _expiring(evidence, on, within_days)}
 
     # -- implementations ------------------------------------------------------------------------------------
 
@@ -540,12 +547,16 @@ class AssuranceMesh:
     def overview(self, within_days: int = 30) -> Dict[str, Any]:
         """What needs attention. Counts and lists only."""
         on = today()
-        soon = on + dt.timedelta(days=within_days)
         statuses = self.statuses()
         with self.read() as s:
+            controls = list(s.scalars(select(Control).order_by(Control.key)))
+            places = _by_control(s.scalars(select(Implementation)))
+            tests = _by_control(s.scalars(select(ControlTest)))
             reports = list(s.scalars(select(AssuranceReport)))
             evidence = list(s.scalars(select(Evidence)))
             findings = [f for f in s.scalars(select(Finding)) if f.state not in ("CLOSED", "VERIFIED")]
+
+        missing = {c.id: periods.missing(c, places.get(c.id, []), tests.get(c.id, []), evidence, on) for c in controls}
 
         def brief(x: Dict[str, Any]) -> Dict[str, Any]:
             return {"id": x["control"]["id"], "key": x["key"]}
@@ -569,13 +580,16 @@ class AssuranceMesh:
             "findings_overdue": [{"id": f.id, "key": f.key, "due": f.due} for f in findings if f.due and f.due < on],
             "acceptances_expired": [{"id": f.id, "key": f.key} for f in findings if f.state == "RISK_ACCEPTED"
                                     and f.acceptance and (date_of(f.acceptance["until"], "until") or on) < on],
-            "reports_expiring": [{"id": r.id, "title": r.title, "expires": r.expires} for r in reports
-                                 if r.expires and on <= r.expires <= soon],
+            # periods without proof that the control ran: to look into, not a conclusion
+            "missing_periods": [{"id": c.id, "key": c.key, "periods": missing[c.id]} for c in controls
+                                if missing[c.id]],
+            "reports_expiring": _expiring(reports, on, within_days),
             "reports_expired": [{"id": r.id, "title": r.title, "expires": r.expires} for r in reports
                                 if r.expires and r.expires < on],
             "reports_not_reviewed": [{"id": r.id, "title": r.title} for r in reports if not r.reviewed_by],
             "evidence_expired": [{"id": e.id, "title": e.title} for e in evidence
                                  if self.evidence_state(e, on) == "EXPIRED"],
+            "evidence_expiring": _expiring(evidence, on, within_days),
         }
 
     # -- backup and restore -----------------------------------------------------------------------------------
@@ -662,6 +676,19 @@ class AssuranceMesh:
                          "frameworks": "; ".join(f"{r['framework']} {r['version']} {r['ref']}"
                                                  for r in c.framework_refs or [])})
         return rows
+
+
+def _expiring(rows: Iterable[Any], on: dt.date, within_days: int) -> List[Dict[str, Any]]:
+    """The reports or evidence that still count, but not for much longer."""
+    return [{"id": x.id, "title": x.title, "expires": x.expires} for x in rows
+            if x.expires and on <= x.expires <= on + dt.timedelta(days=within_days)]
+
+
+def _by_control(rows: Iterable[Any]) -> Dict[str, List[Any]]:
+    out: Dict[str, List[Any]] = {}
+    for x in rows:
+        out.setdefault(x.control_id, []).append(x)
+    return out
 
 
 def _count(values: Any) -> Dict[str, int]:
