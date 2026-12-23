@@ -13,7 +13,7 @@ Nothing is written unless asked (apply=True): first see what would happen, on a 
 import json
 import re
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Set
 
 from coremesh.errors import ValidationError
 from coremesh.files import read_at_most
@@ -35,6 +35,12 @@ STAYS = ("frequency_reduction", "impact_reduction", "failure_rate", "annual_cost
          "lifetime_years", "risk_ids", "driver_id", "driver_reduction", "detection_hours", "response_hours",
          "stops_exposure", "technique_ids", "attack_mitigation_ids", "event_ids", "in_place")
 ISO_REF = re.compile(r"^(A\.)?\d+(\.\d+)*$")
+ISO_2013_REF = re.compile(r"^A\.\d+\.\d+\.\d+$")      # Annex A had three levels in 2013, and has two in 2022
+NIST_CSF_REF = re.compile(r"^[A-Z]{2}\.[A-Z]{2}-\d+$")
+NOT_STATED = "not stated"                         # RiskMesh keeps no edition, and none is guessed
+# how RiskMesh writes a framework before its number -> the framework and its version; a regulation has only one
+FRAMEWORKS = {"CIS": ("CIS Controls", NOT_STATED), "GDPR": ("GDPR", "2016/679"), "NIS2": ("NIS2", "2022/2555"),
+              "DORA": ("DORA", "2022/2554")}
 NO_DESCRIPTION = "(no description in RiskMesh)"   # RiskMesh's sync reads it back as no description
 
 
@@ -51,6 +57,22 @@ def _person(data: Dict[str, Any], person_id: Optional[str]) -> Optional[str]:
 
 def _date(value: Any) -> Optional[str]:
     return str(value)[:10] if value else None
+
+
+def _reference(written: str) -> Optional[Dict[str, str]]:
+    """A reference as RiskMesh writes it ('A.8.13', 'CIS 7.1', 'Access policy 4.2') with its framework apart from
+    the number, or None when it does not name one. RiskMesh's sync writes it back the same way."""
+    text = " ".join(written.split())
+    if ISO_REF.match(text):
+        return {"framework": "ISO/IEC 27001", "version": "2013" if ISO_2013_REF.match(text) else "2022", "ref": text}
+    if NIST_CSF_REF.match(text):
+        return {"framework": "NIST CSF", "version": NOT_STATED, "ref": text}
+    first, _, rest = text.partition(" ")
+    if first.upper() in FRAMEWORKS and rest:
+        framework, version = FRAMEWORKS[first.upper()]
+        return {"framework": framework, "version": version, "ref": rest}
+    name, _, number = text.rpartition(" ")
+    return {"framework": name, "version": NOT_STATED, "ref": number} if name else None
 
 
 def _key(prefix: str, text: str, taken: set) -> str:
@@ -76,9 +98,17 @@ def plan(am: AssuranceMesh, data: Dict[str, Any]) -> Dict[str, Any]:
         item = {"kind": cls.__name__, "id": row_id, "label": label, "fields": fields}
         out["already_here" if row_id in have.get(cls, set()) else "create"].append(item)
 
+    no_version: Set[str] = set()
     for c in data.get("controls", []):
-        refs = [{"framework": "ISO/IEC 27001", "version": "2022", "ref": r} for r in c.get("iso_refs") or []
-                if ISO_REF.match(str(r))]
+        refs = []
+        for written in c.get("iso_refs") or []:
+            ref = _reference(str(written))
+            if ref:
+                refs.append(ref)
+            else:
+                out["notes"].append(f"Control {c.get('name') or c['id']}: the reference {str(written)!r} does not name "
+                                    "its framework: not moved, and the next sync removes it in RiskMesh.")
+        no_version |= {r["framework"] for r in refs if r["version"] == NOT_STATED}
         fields = {"key": _key("RM", c.get("name") or c["id"][:8], taken), "title": c.get("name") or c["id"],
                   "kind": "DETECTIVE" if (c.get("control_type") or "").upper() == "DETECTIVE" else "PREVENTIVE",
                   "owner": _person(data, c.get("owner_id")), "framework_refs": refs,
@@ -88,6 +118,9 @@ def plan(am: AssuranceMesh, data: Dict[str, Any]) -> Dict[str, Any]:
         stays = [k for k in STAYS if c.get(k) not in (None, "", [], 0)]
         if stays:
             out["not_moved"].append({"kind": "Control", "id": c["id"], "stays_in_riskmesh": stays})
+    if no_version:
+        out["notes"].append(f"RiskMesh keeps no version of {', '.join(sorted(no_version))}: it is {NOT_STATED!r} on "
+                            "those references until someone writes it.")
     for e in data.get("control_events", []):
         result = TEST_RESULT.get(e.get("status") or "")
         if result is None:

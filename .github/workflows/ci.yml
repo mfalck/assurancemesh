@@ -51,4 +51,6 @@ jobs:
         with:
           python-version: "3.13"
       - run: pip install -e ".[postgres,gui,pdf]" "pip-audit==2.10.1"
-      - run: pip-audit --skip-editable --vulnerability-service osv
+      # CVE-2026-137940: Pillow's ImageMath can crash on a crafted image. Pillow comes with pdfplumber, and neither
+      # it nor AssuranceMesh uses ImageMath. No fixed version yet (13.0.0 is the newest): remove this when there is one.
+      - run: pip-audit --skip-editable --vulnerability-service osv --ignore-vuln CVE-2026-137940
