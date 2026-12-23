@@ -18,6 +18,9 @@
   routers nested; it now finds them, and fails if it finds fewer than 20.
 - A test that failed the same day as the assessment, and was recorded after it, is counted as failed since. Only tests
   from the day after were, so ContractMesh was not told.
+- Assurance reports from PDF: the Danish "manglende konklusion" is read as a disclaimer, also when the report says "efter
+  vores opfattelse". A clean report whose auditor expresses no opinion on a part is marked as unsure, with a note to check
+  it, and "no exceptions noted, though one was late" is left for a person to read.
 
 ### Added
 

@@ -44,24 +44,26 @@ _EXCEPT = r"\b(?:except for|with the exception of|bortset fra|med undtagelse af)
 _OUR_OPINION = r"\b(?:in our opinion|vores opfattelse)\b"
 _RESERVED = {
     "ADVERSE": r"adverse opinion|afkræftende konklusion",
-    "DISCLAIMER": r"disclaimer of opinion",
+    "DISCLAIMER": r"disclaimer of opinion|manglende konklusion",
     "QUALIFIED": r"(?<!un)(?<!un-)(?<!un- )qualified opinion|konklusion med forbehold|grundlag for forbehold|"
                  rf"{_OUR_OPINION}{_SENTENCE}{_EXCEPT}|{_EXCEPT}{_SENTENCE}{_OUR_OPINION}"}
 _CLEAN = {"UNQUALIFIED": r"un(?:- ?)?qualified opinion|konklusion uden forbehold|in our opinion|"
                         r"efter vores opfattelse|det er vores opfattelse"}
 # a report with an opinion also says this, of a section it does not cover: it only counts when there is no opinion
-_NONE = {"DISCLAIMER": r"do(?:es)? not express an opinion|afstår fra at (?:give|udtrykke) en konklusion"}
+_NONE = {"DISCLAIMER": r"do(?:es)? not express an opinion|afstår fra at (?:give|udtrykke) en konklusion|"
+                       r"udtrykker (?:derfor |således )?ingen konklusion"}
 _CARVE_OUT = re.compile(r"carve[\s-]?out|carved out|partielle? metode", re.I)
 # a firm is known by the company form or by what only auditors are called, not from a list of firms
 _NAME = r"((?:[A-ZÆØÅ][\w&.'-]*)(?:[ ,]+(?:&|og|and|[A-ZÆØÅ][\w&.'-]*)){0,5}?)"
 _AUDITOR = re.compile(rf"{_NAME},?\s+(?:(?:Statsautoriseret|Godkendt|Registreret)\s+Revisions\w*|LLP\b|"
                       r"Certified Public Accountants)")
 
-_NO_EXCEPTION = re.compile(r"\bno (?:relevant |significant )?(?:exceptions?|deviations?)(?: (?:were |was )?(?:noted|"
+_NO_EXCEPTION = re.compile(r"\bno (?:relevant |significant )?(?:exceptions?|deviations?)"
+                           r"(?: (?:or|and) (?:exceptions?|deviations?))?(?: (?:were |was )?(?:noted|"
                            r"identified|found))?|ingen (?:væsentlige )?(?:afvigelser|afvigelse|bemærkninger)"
                            r"(?: (?:konstateret|noteret|fundet))?", re.I)
 _BUT = re.compile(r"\bexcept\b|\bhowever\b|\bother than\b|\bbortset\b|\bundtagen\b|\bdog\b|\bmen\b|\bbut\b|"
-                  r"\balthough\b|\bapart from\b|\bundtagelse\b|\bimidlertid\b|\bpå nær\b", re.I)
+                  r"\balthough\b|\bthough\b|\bud over\b|\bapart from\b|\bundtagelse\b|\bimidlertid\b|\bpå nær\b", re.I)
 _COUNT = re.compile(r"(\d+)\s+(?:out of|of|ud af|af)\s+(?:the\s+|de\s+)?(\d+)", re.I)
 _EXCEPTION = re.compile(r"exception|deviation|afvigelse|not operat|not effective|ikke fungeret|ikke effektiv", re.I)
 
@@ -271,8 +273,13 @@ def extract(content: bytes, filename: str = "report.pdf", progress: Optional[Pro
     sure = False                              # any reservation counts, and a person must see what it is about
     if opinion is None:
         opinion, page, sure = _most(pages, _CLEAN)
-    if opinion is None:
-        opinion, page, _ = _most(pages, _NONE)
+        withheld, withheld_page, _ = _most(pages, _NONE)
+        if opinion is None:
+            opinion, page = withheld, withheld_page
+        elif withheld:
+            sure = False
+            notes.append(f"The auditor expresses no opinion on something (page {withheld_page}). Check that it is only "
+                         "a part that was not examined.")
     keep("opinion", page, sure)
     if opinion is None:
         notes.append("The auditor's opinion was not found.")
