@@ -290,6 +290,8 @@ class FindingForm(Form):
         self.owner = self.line(tr("Owner"), f.owner if f else None)
         self.found = self.line(tr("Found on"), f.found_on if f else None, tr("empty for today"))
         self.due = self.line(tr("Deadline"), f.due if f else None, tr("a date, e.g. 2026-03-31"))
+        if f is not None:
+            self.reason = self.line(tr("Why it changed"), None, tr("needed when the deadline is changed"))
 
     def save(self) -> Any:
         fields = {"title": words_of(self.title) or "", "description": words_of(self.description),
@@ -304,7 +306,7 @@ class FindingForm(Form):
         new = changed(f, fields)
         if "control_id" in new:                # they were of the control it was on before
             new.update(implementation_id=None, test_id=None)
-        return self.am.update_finding(f.id, **new) if new else f
+        return self.am.update_finding(f.id, words_of(self.reason), **new) if new else f
 
 
 class FindingStateForm(Form):

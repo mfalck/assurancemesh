@@ -270,6 +270,18 @@ def test_a_finding_from_new_to_closed_and_accepted(window, am, control, said):  
     assert cells(page.table, 0) == [] and said == []
 
 
+def test_a_new_deadline_needs_a_reason_and_shows_it(window, am, control, said):  # noqa: F811
+    page = window.pages[FINDINGS]
+    f = am.create_finding("F-1", "Not restored", due="2026-03-31", control_id=control.id)
+    assert "Deadline changed" not in shown(window, FINDINGS, f.id)
+    form = dialogs.FindingForm(page, am, f)
+    assert fill(form, due="30.6.2026") is None and "Say why the deadline is changed" in said.pop()
+    assert fill(form, reason="Waits for new storage").due == dt.date(2026, 6, 30)
+    text = shown(window, FINDINGS, f.id)
+    assert "Deadline changed" in text and "2026-03-31 → 2026-06-30" in text and "Waits for new storage" in text
+    assert fill(dialogs.FindingForm(page, am, am.findings()[0]), severity="HIGH").severity == "HIGH" and said == []
+
+
 # -- reports and evidence -------------------------------------------------------------------------------------
 
 def test_a_report_is_registered_and_reviewed(window, am, control, said):  # noqa: F811
@@ -365,11 +377,15 @@ def test_periods_without_proof_are_shown(window, am, said, monkeypatch):  # noqa
     am.add_implementation(y.id, "Portal", state="IMPLEMENTED", implemented_on="2026-01-01")
     assert "Y-1 Yearly test" in shown(window, CONTROLS, y.id) and said == []           # in place, and nothing missing
 
+    h = am.create_control("H-1", "Access review", "All access is reviewed.", frequency="HALF_YEARLY")
+    am.add_implementation(h.id, "Portal", state="IMPLEMENTED", implemented_on="2025-07-01")
+    assert "no proof for H2 2025 – H1 2026" in shown(window, CONTROLS, h.id)
+
     window.nav.setCurrentRow(ATTENTION)
     board = window.pages[ATTENTION]
     board.kinds.choose("missing_periods")
-    assert cells(board.items, 0) == ["L-1", "Q-1"]
-    assert cells(board.items, 2) == ["2026-02 – 2026-04, 2026-06 – 2026-08", "Q1 2026 – Q3 2026"]
+    assert cells(board.items, 0) == ["L-1", "H-1", "Q-1"]
+    assert cells(board.items, 2) == ["2026-02 – 2026-04, 2026-06 – 2026-08", "H2 2025 – H1 2026", "Q1 2026 – Q3 2026"]
     board.items.choose(c.id)
     board.open_chosen()
     assert window.stack.currentIndex() == CONTROLS and page.table.key() == c.id
@@ -377,6 +393,7 @@ def test_periods_without_proof_are_shown(window, am, said, monkeypatch):  # noqa
     assert cells(board.items, 1) == ["Certificate"] and cells(board.items, 2) == ["2026-10-20"] and said == []
     i18n.set_language("da")
     assert "intet bevis for 1. kvartal 2026 – 3. kvartal 2026" in shown(window, CONTROLS, q.id)
+    assert "intet bevis for 2. halvår 2025 – 1. halvår 2026" in shown(window, CONTROLS, h.id)
 
 
 def test_the_page_knows_every_list_of_the_overview(am):  # noqa: F811

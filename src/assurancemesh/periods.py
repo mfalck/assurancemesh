@@ -4,8 +4,8 @@ no conclusion, and it does not say that the control did not run.
 
 What is counted:
 - ACTIVE controls with a fixed frequency. DAILY, WEEKLY and MONTHLY go by calendar month, as reports come monthly;
-  QUARTERLY and YEARLY by calendar quarter and year. CONTINUOUS and AD_HOC have no periods. The frequency is the one
-  the control has now.
+  QUARTERLY, HALF_YEARLY and YEARLY by calendar quarter, half-year (from January and from July) and year. CONTINUOUS
+  and AD_HOC have no periods. The frequency is the one the control has now.
 - Finished periods only: the one that `on` is in is not over.
 - From the day the control was implemented. When that is inside a period, only the days from then on count.
 
@@ -18,8 +18,8 @@ What is proof:
 
 How much of a period must be covered:
 - A month: every day, by one or more together. Otherwise it is shown as partly covered, with the days that lack.
-- A quarter or a year: the control runs once in it, so proof that lies inside it is enough. Proof that crosses into
-  another quarter or year does not say which of them it ran in, and covers only the days it has.
+- A quarter, a half-year or a year: the control runs once in it, so proof that lies inside it is enough. Proof that
+  crosses into another one does not say which of them it ran in, and covers only the days it has.
 
 Several implementations of one control are counted one by one, as each can have its own gap:
 - A test that names an implementation is proof for that one only; a test that names none is proof for all.
@@ -34,7 +34,7 @@ from typing import Any, Dict, Iterable, Iterator, List, Optional, Tuple
 from .models import Control, ControlTest, Evidence, Implementation
 
 Span = Tuple[dt.date, dt.date]                   # the first and the last day, both included
-MONTHS = {"DAILY": 1, "WEEKLY": 1, "MONTHLY": 1, "QUARTERLY": 3, "YEARLY": 12}      # in one period
+MONTHS = {"DAILY": 1, "WEEKLY": 1, "MONTHLY": 1, "QUARTERLY": 3, "HALF_YEARLY": 6, "YEARLY": 12}     # in one period
 DAY = dt.timedelta(days=1)
 
 
@@ -46,7 +46,8 @@ def finished(frequency: Optional[str], since: dt.date, on: dt.date) -> Iterator[
     n = (since.year * 12 + since.month - 1) // length
     while (end := _first_day((n + 1) * length) - DAY) < on:
         start = _first_day(n * length)
-        name = {1: f"{start:%Y-%m}", 3: f"{start.year}-Q{n % 4 + 1}", 12: str(start.year)}[length]
+        name = {1: f"{start:%Y-%m}", 3: f"{start.year}-Q{n % 4 + 1}", 6: f"{start.year}-H{n % 2 + 1}",
+                12: str(start.year)}[length]
         yield name, (start, end)
         n += 1
 

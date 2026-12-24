@@ -40,7 +40,7 @@ DIMENSION = {"DESIGN": "Design", "IMPLEMENTATION": "Implementation",
 KIND = {"PREVENTIVE": "Preventive", "DETECTIVE": "Detective", "CORRECTIVE": "Corrective", "DIRECTIVE": "Directive"}
 CONTROL_STATE = {"ACTIVE": "Active", "RETIRED": "Retired"}
 FREQUENCY = {"CONTINUOUS": "Continuously", "DAILY": "Daily", "WEEKLY": "Weekly", "MONTHLY": "Monthly",
-             "QUARTERLY": "Quarterly", "YEARLY": "Yearly", "AD_HOC": "When needed"}
+             "QUARTERLY": "Quarterly", "HALF_YEARLY": "Half-yearly", "YEARLY": "Yearly", "AD_HOC": "When needed"}
 IMPLEMENTATION_STATE = {"PLANNED": "Planned", "IN_PROGRESS": "In progress", "IMPLEMENTED": "Implemented",
                         "RETIRED": "Retired"}
 METHOD = {"INQUIRY": "Inquiry", "OBSERVATION": "Observation", "INSPECTION": "Inspection",

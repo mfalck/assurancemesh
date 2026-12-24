@@ -85,6 +85,20 @@ def test_quarters_and_years_end_where_the_calendar_says(am, make, on):  # noqa: 
     assert lacking(am) == ["2025-Q4", "2026-Q1"] and lacking(am, "C-2") == ["2025"]
 
 
+def test_half_years_run_from_january_and_july(am, make, on):  # noqa: F811
+    c, _ = make("HALF_YEARLY", "2025-08-15")
+    on("2025-12-31")
+    assert lacking(am) == []
+    on("2026-07-01")
+    assert gaps(am) == {"2025-H2": [("2025-08-15", "2025-12-31")], "2026-H1": [("2026-01-01", "2026-06-30")]}
+    checked(am, c, "2025-11-03", "2025-11-03")
+    assert lacking(am) == ["2026-H1"]
+    proof(am, c, "2026-06-20", "2026-07-05")                                  # does not say which one it ran in
+    assert gaps(am) == {"2026-H1": [("2026-01-01", "2026-06-19")]}
+    proof(am, c, "2026-03-01", "2026-03-31")
+    assert lacking(am) == []
+
+
 @pytest.mark.parametrize("frequency", [None, "AD_HOC", "CONTINUOUS"])
 def test_a_control_without_a_fixed_frequency_has_no_periods(am, make, frequency):  # noqa: F811
     make(frequency)

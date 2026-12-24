@@ -188,6 +188,11 @@ def create_app(am: AssuranceMesh, *, open_without_token: bool = False, allowed_h
     def update_finding(finding_id: str, body: Dict[str, Any] = Body(...)) -> Any:
         return as_dict(am.update_finding(finding_id, am.caller.reason, **body))
 
+    @v1.get("/findings/{finding_id}/deadlines")
+    @needs("viewer")
+    def deadline_changes(finding_id: str) -> Any:
+        return as_dict(am.deadline_changes(finding_id))
+
     @v1.post("/findings/{finding_id}/state")
     @needs("editor")
     def set_finding_state(finding_id: str, body: Dict[str, Any] = Body(...)) -> Any:
