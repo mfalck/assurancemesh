@@ -361,6 +361,10 @@ def test_periods_without_proof_are_shown(window, am, said, monkeypatch):  # noqa
     assert page.table.item(page.table.currentRow(), 4).text() == "Not assessed"         # no conclusion, and no mark
     assert "no proof for Q1 2026 – Q3 2026" in shown(window, CONTROLS, q.id)
 
+    y = am.create_control("Y-1", "Yearly test", "The plan is tested.", frequency="YEARLY")
+    am.add_implementation(y.id, "Portal", state="IMPLEMENTED", implemented_on="2026-01-01")
+    assert "Y-1 Yearly test" in shown(window, CONTROLS, y.id) and said == []           # in place, and nothing missing
+
     window.nav.setCurrentRow(ATTENTION)
     board = window.pages[ATTENTION]
     board.kinds.choose("missing_periods")
