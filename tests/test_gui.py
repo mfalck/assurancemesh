@@ -324,6 +324,38 @@ def test_what_needs_attention_opens_what_it_is_about(window, am, control, said):
     assert said == []
 
 
+def test_periods_without_proof_are_shown(window, am, said, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(service, "today", lambda: dt.date(2026, 10, 5))
+    c = am.create_control("L-1", "Log report", "The logs are read.", frequency="MONTHLY")
+    page = window.pages[CONTROLS]
+    assert "Not counted: it is not implemented anywhere yet." in shown(window, CONTROLS, c.id)
+    am.add_implementation(c.id, "Portal", state="IMPLEMENTED", implemented_on="2026-02-10")
+    for start, end in (("2026-05-01", "2026-05-31"), ("2026-07-01", "2026-07-20"), ("2026-09-01", "2026-09-30")):
+        am.register_evidence("Report", "Case 1", period_start=start, period_end=end, control_ids=[c.id])
+    am.register_evidence("Certificate", "Case 2", expires="2026-10-20", control_ids=[c.id])
+    q = am.create_control("Q-1", "Restore test", "A restore is tested.", frequency="QUARTERLY")
+    am.add_implementation(q.id, "Portal", state="IMPLEMENTED", implemented_on="2026-01-01")
+    text = shown(window, CONTROLS, c.id)
+    assert ("Portal, since 2026-02-10: no proof for 2026-02 – 2026-04, 2026-06, "
+            "2026-07 in part (lacks 2026-07-21 – 2026-07-31), 2026-08") in text
+    assert "Evidence expires soon: Certificate, 2026-10-20" in text and "counts for every place" not in text
+    assert page.table.item(page.table.currentRow(), 4).text() == "Not assessed"         # no conclusion, and no mark
+    assert "no proof for Q1 2026 – Q3 2026" in shown(window, CONTROLS, q.id)
+
+    window.nav.setCurrentRow(ATTENTION)
+    board = window.pages[ATTENTION]
+    board.kinds.choose("missing_periods")
+    assert cells(board.items, 0) == ["L-1", "Q-1"]
+    assert cells(board.items, 2) == ["2026-02 – 2026-04, 2026-06 – 2026-08", "Q1 2026 – Q3 2026"]
+    board.items.choose(c.id)
+    board.open_chosen()
+    assert window.stack.currentIndex() == CONTROLS and page.table.key() == c.id
+    board.kinds.choose("evidence_expiring")
+    assert cells(board.items, 1) == ["Certificate"] and cells(board.items, 2) == ["2026-10-20"] and said == []
+    i18n.set_language("da")
+    assert "intet bevis for 1. kvartal 2026 – 3. kvartal 2026" in shown(window, CONTROLS, q.id)
+
+
 def test_the_page_knows_every_list_of_the_overview(am):  # noqa: F811
     assert {k for k, v in am.overview().items() if isinstance(v, list)} == {x[0] for x in pages.ATTENTION}
 
