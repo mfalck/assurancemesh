@@ -21,7 +21,18 @@ from sqlalchemy.orm import Session
 
 from . import backup as backups
 from . import db, models
-from .models import Assessment, AssuranceReport, Control, ControlTest, ControlVersion, Evidence, Finding, Implementation
+from .models import (
+    Assessment,
+    AssuranceReport,
+    Control,
+    ControlTest,
+    ControlVersion,
+    Evidence,
+    EvidenceCorrection,
+    EvidenceReview,
+    Finding,
+    Implementation,
+)
 
 T = TypeVar("T", bound=models.Base)
 ROLES = Roles("viewer", "editor", "admin")
@@ -502,16 +513,23 @@ class AssuranceMesh:
         with self.write() as s:
             e = Evidence(title=title.strip(), reference=reference.strip())
             self._apply(e, fields, ("source", "period_start", "period_end", "expires", "limitations", "control_ids"))
-            if not e.title or not e.reference:
-                raise ValidationError("Evidence needs a title and where it is kept.")
-            for c in e.control_ids or []:
-                self.get(s, Control, c)
+            self._check_evidence(s, e)
             return self._new(s, e)
+
+    def _check_evidence(self, s: Session, e: Evidence) -> None:
+        if not e.title or not e.reference:
+            raise ValidationError("Evidence needs a title and where it is kept.")
+        if e.period_start and e.period_end and e.period_end < e.period_start:
+            raise ValidationError("The period ends before it starts.")
+        for c in e.control_ids or []:
+            self.get(s, Control, c)
 
     def review_evidence(self, evidence_id: str, state: str, reviewed_by: str, limitations: Optional[str] = None,
                         reviewed_on: Any = None) -> Evidence:
+        """The newest review is the evidence's state; the earlier ones stay as history."""
         with self.write() as s:
             e = self.get(s, Evidence, evidence_id)
+            before = self._reviews(s, e, keep=True)
             one_of(state, ("REVIEWED", "SUPPORTS_CONTROL", "INSUFFICIENT"), "The review")
             if not (reviewed_by or "").strip():
                 raise ValidationError("Say who reviewed it.")
@@ -523,7 +541,68 @@ class AssuranceMesh:
             e.reviewed_on = date_of(reviewed_on, "reviewed_on") or today()
             if limitations is not None:
                 e.limitations = limitations
+            e.corrected_since_review = False
+            self._new(s, self._review_of(e, len(before) + 1))
             return e
+
+    CORRECTABLE = ("title", "reference", "source", "period_start", "period_end", "expires", "control_ids")
+    LOOKED_AT = ("reference", "source", "period_start", "period_end", "control_ids")   # a review rests on these
+
+    def _facts(self, e: Evidence) -> Dict[str, Any]:
+        """What the reference says, as it is stored in the history."""
+        out = {name: getattr(e, name) for name in self.CORRECTABLE}
+        return {k: v.isoformat() if isinstance(v, dt.date) else sorted(v or []) if k == "control_ids" else v
+                for k, v in out.items()}
+
+    def _review_of(self, e: Evidence, number: int) -> EvidenceReview:
+        return EvidenceReview(evidence_id=e.id, number=number, state=e.state, limitations=e.limitations,
+                              reviewed_by=e.reviewed_by, reviewed_on=e.reviewed_on, looked_at=self._facts(e))
+
+    def _reviews(self, s: Session, e: Evidence, keep: bool = False) -> List[EvidenceReview]:
+        """The reviews, oldest first. One from before there was a history is known from the evidence itself, and is
+        stored as the first (`keep`) before anything is changed."""
+        found = list(s.scalars(select(EvidenceReview).where(EvidenceReview.evidence_id == e.id)
+                               .order_by(EvidenceReview.number)))
+        if not found and e.reviewed_by:
+            found = [self._review_of(e, 1)]
+            if keep:
+                self._new(s, found[0])
+        return found
+
+    def correct_evidence(self, evidence_id: str, reason: str, **fields: Any) -> Evidence:
+        """Corrects what was registered wrongly. What it was, who corrected it and why is kept. The review stays, but
+        is marked when what it looked at is no longer what is registered. Limitations are changed by a review."""
+        if not (reason or "").strip():
+            raise ValidationError("Say why it is corrected.")
+        with self.write(reason) as s:
+            e = self.get(s, Evidence, evidence_id)
+            reviews = self._reviews(s, e, keep=True)
+            before = self._facts(e)
+            for name in ("title", "reference"):
+                if name in fields:
+                    fields[name] = str(fields[name] or "").strip()
+            self._apply(e, fields, self.CORRECTABLE)
+            self._check_evidence(s, e)
+            if e.state == "SUPPORTS_CONTROL" and not e.control_ids:
+                raise ValidationError("Name the controls it supports.")
+            after = self._facts(e)
+            changes = {k: [before[k], after[k]] for k in after if after[k] != before[k]}
+            if not changes:
+                raise ValidationError("Nothing is changed.")
+            if reviews and set(changes) & set(self.LOOKED_AT):
+                e.corrected_since_review = True
+            self._new(s, EvidenceCorrection(
+                evidence_id=e.id, changes=changes, reason=reason.strip(), after_review=len(reviews),
+                corrected_by=self.caller.actor or self.local_actor))
+            return e
+
+    def evidence_history(self, evidence_id: str) -> Dict[str, Any]:
+        """The evidence, with every review and correction of it, oldest first."""
+        with self.read() as s:
+            e = self.get(s, Evidence, evidence_id)
+            corrections = select(EvidenceCorrection).where(EvidenceCorrection.evidence_id == e.id)
+            return {"evidence": e, "reviews": self._reviews(s, e),
+                    "corrections": list(s.scalars(corrections.order_by(EvidenceCorrection.created_at)))}
 
     def evidence(self, control: Optional[str] = None) -> List[Evidence]:
         with self.read() as s:
@@ -576,6 +655,7 @@ class AssuranceMesh:
             "reports_not_reviewed": [{"id": r.id, "title": r.title} for r in reports if not r.reviewed_by],
             "evidence_expired": [{"id": e.id, "title": e.title} for e in evidence
                                  if self.evidence_state(e, on) == "EXPIRED"],
+            "evidence_corrected": [{"id": e.id, "title": e.title} for e in evidence if e.corrected_since_review],
         }
 
     # -- backup and restore -----------------------------------------------------------------------------------

@@ -62,7 +62,9 @@ database as the command line; its address is shown at the bottom left.
   is in place, and a new description. A conclusion that may no longer hold is marked, with why.
 - **Needs attention:** what is late, does not work or must be looked at again. Double-click a row to open it.
 - **Findings:** their state and deadline, the evidence they are closed on, and accepted risks.
-- **Reports and evidence:** register where they are kept, and record what a review found.
+- **Reports and evidence:** register where they are kept, and record what a review found. Every review of evidence is
+  kept, with who made it, when, and what it looked at. "Correct…" is for a reference that was registered wrongly: what it
+  was is kept too, and a review of something else than what is now registered is marked, until someone reviews it again.
 - **Reports, "From PDF…":** reads an assurance report, and shows what it found for you to correct before it is stored.
 - **Controls from Excel** and **Findings from Excel:** choose a workbook, see what each row becomes, and store it. Columns
   that are not recognised are chosen by hand.

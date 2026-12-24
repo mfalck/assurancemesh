@@ -28,6 +28,9 @@
 - Assurance reports from PDF (`assurancemesh report read` and `report import`, and "From PDF…" in the desktop program; the
   `pdf` extra): a draft that a person corrects before it is stored, with a finding for each exception.
 - `assurancemesh finding list` and `report list`.
+- The history of evidence: every review is kept with what it looked at, and a wrong reference, period or control is
+  corrected with a reason, without losing what it was (`GET /evidence/{id}`, `POST /evidence/{id}/correct`, and in the
+  desktop program). Evidence corrected after its review is marked. A review from before this version becomes the first.
 - Controls with versions and version-aware framework references; implementations for a service, system or
   supplier (references to ContractMesh).
 - Tests with method, period, population, sample and exceptions; assessments of design, implementation and

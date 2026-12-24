@@ -304,6 +304,25 @@ def test_evidence_is_registered_from_a_form_and_reviewed(window, am, control, sa
     assert cells(window.pages[EVIDENCE].table, 0) == ["Not sufficient"]
 
 
+def test_evidence_is_corrected_and_its_history_is_shown(window, am, control, said):  # noqa: F811
+    e = am.register_evidence("Restore log", "case 17", control_ids=[control.id], period_end="2026-03-31")
+    am.review_evidence(e.id, "INSUFFICIENT", "Ann", "March is missing", "2026-04-02")
+    e = am.review_evidence(e.id, "SUPPORTS_CONTROL", "Bo", "", "2026-04-09")
+    form = dialogs.EvidenceCorrectionForm(window, am, e)
+    assert fill(form, reference="case <71>") is None and "Say why" in said.pop()
+    assert fill(form, end="", reason="Mistyped").reference == "case <71>"
+    form = dialogs.EvidenceCorrectionForm(window, am, am.evidence()[0])
+    assert fill(form, reason="Again") is None and "Nothing is changed" in said.pop()
+    i18n.set_language("da")
+    text = shown(window, EVIDENCE, e.id)
+    assert text.index("Bo, 2026-04-09") < text.index("Ann, 2026-04-02") and "March is missing" in text
+    assert "case 17 → case <71>" in text and "2026-03-31 → intet" in text and "Mistyped" in text
+    assert "Rettet efter gennemgangen" in text and "se på igen" in cells(window.pages[EVIDENCE].table, 0)[0]
+    window.nav.setCurrentRow(ATTENTION)
+    assert "Bevis rettet efter gennemgangen" in cells(window.pages[ATTENTION].kinds, 0)
+    assert said == []
+
+
 # -- what needs attention -------------------------------------------------------------------------------------
 
 def test_what_needs_attention_opens_what_it_is_about(window, am, control, said):  # noqa: F811

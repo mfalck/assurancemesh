@@ -207,6 +207,31 @@ class Evidence(Audited, Base):
     reviewed_by: Mapped[Optional[str]] = mapped_column(String(200))
     reviewed_on: Mapped[Optional[dt.date]] = mapped_column(Date)
     control_ids: Mapped[List[str]] = mapped_column(default=list)
+    # what the last review looked at was corrected afterwards, so the review may no longer hold
+    corrected_since_review: Mapped[Optional[bool]] = mapped_column(Boolean)
+
+
+class EvidenceReview(Audited, Base):
+    """What someone found when they reviewed the evidence, and what the reference was then. Never changed."""
+    __tablename__ = "evidence_reviews"
+    __table_args__ = (UniqueConstraint("evidence_id", "number"),)
+    evidence_id: Mapped[str] = mapped_column(ForeignKey("evidence.id"))
+    number: Mapped[int] = mapped_column(Integer)
+    state: Mapped[str] = mapped_column(String(20))
+    limitations: Mapped[Optional[str]] = mapped_column(Text)
+    reviewed_by: Mapped[str] = mapped_column(String(200))
+    reviewed_on: Mapped[dt.date] = mapped_column(Date)
+    looked_at: Mapped[Dict[str, Any]] = mapped_column(default=dict)         # title, reference, period, controls ...
+
+
+class EvidenceCorrection(Audited, Base):
+    """What was wrong in the reference, what it became, and why. Never changed."""
+    __tablename__ = "evidence_corrections"
+    evidence_id: Mapped[str] = mapped_column(ForeignKey("evidence.id"))
+    changes: Mapped[Dict[str, Any]] = mapped_column(default=dict)           # {"reference": ["case 17", "case 71"]}
+    reason: Mapped[str] = mapped_column(Text)
+    corrected_by: Mapped[str] = mapped_column(String(200))
+    after_review: Mapped[int] = mapped_column(Integer, default=0)           # the number of the last review before it
 
 
 class ApiToken(Audited, Base):

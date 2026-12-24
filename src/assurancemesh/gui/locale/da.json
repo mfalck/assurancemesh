@@ -483,5 +483,18 @@
  "Covers from and to": "Dækker fra og til",
  "Issued and expires": "Udstedt og udløber",
  "issued on": "udstedt den",
- "expires on": "udløber den"
+ "expires on": "udløber den",
+ "Correct…": "Ret…",
+ "Correct evidence": "Ret bevis",
+ "For what was registered wrongly. What it was is kept, with who corrected it and why. New evidence, e.g. for the next period, is registered on its own.": "Til det, der er registreret forkert. Det gamle bliver gemt sammen med, hvem der rettede det og hvorfor. Et nyt bevis, f.eks. for næste periode, registreres for sig.",
+ "Why it is corrected": "Hvorfor det rettes",
+ "Say why it is corrected.": "Skriv, hvorfor det rettes.",
+ "Nothing is changed.": "Intet er ændret.",
+ "Corrected after its review: review it again.": "Rettet efter gennemgangen: gennemgå det igen.",
+ "Evidence corrected after its review": "Bevis rettet efter gennemgangen",
+ "Reviews": "Gennemgange",
+ "Corrections": "Rettelser",
+ "Looked at": "Så på",
+ "Period then": "Periode dengang",
+ "nothing": "intet"
 }

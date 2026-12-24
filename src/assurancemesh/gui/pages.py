@@ -501,6 +501,10 @@ class ReportsPage(ListPage):
         return "".join(out)
 
 
+CORRECTED = {"title": "Title", "reference": "Where it is kept", "source": "Source", "period_start": "Covers from",
+             "period_end": "Covers to", "expires": "Expires", "control_ids": "Controls"}
+
+
 class EvidencePage(ListPage):
     def __init__(self, am: AssuranceMesh):
         self.state = choice(EVIDENCE, everything=tr("Any state"))
@@ -509,7 +513,8 @@ class EvidencePage(ListPage):
             [tr("State"), tr("Title"), tr("Where it is kept"), tr("Period"), tr("Expires"), tr("Controls")],
             tr("Search title, place and control"), [self.state],
             (tr("Register evidence"), lambda: self.add(dialogs.EvidenceForm(self, self.am))),
-            [(tr("Review…"), lambda: self.ask(dialogs.EvidenceReviewForm(self, self.am, self.chosen())))])
+            [(tr("Review…"), lambda: self.ask(dialogs.EvidenceReviewForm(self, self.am, self.chosen()))),
+             (tr("Correct…"), lambda: self.ask(dialogs.EvidenceCorrectionForm(self, self.am, self.chosen())))])
 
     def read(self) -> List[Any]:
         self.controls = {c.id: c.key for c in self.am.controls()}
@@ -526,15 +531,46 @@ class EvidencePage(ListPage):
 
     def cells(self, row: Any) -> List[Tuple[Any, str]]:
         state = self.am.evidence_state(row)
-        return [(tr(EVIDENCE[state]), COLOUR.get(state, "")), (row.title, ""), (row.reference, ""), (period(row), ""),
-                expiry(row), (self.keys(row), "")]
+        again = row.corrected_since_review
+        return [(tr(EVIDENCE[state]) + (" · " + tr("look again") if again else ""),
+                 "warn" if again and state != "EXPIRED" else COLOUR.get(state, "")),
+                (row.title, ""), (row.reference, ""), (period(row), ""), expiry(row), (self.keys(row), "")]
 
     def describe(self, row: Any) -> str:
-        e = row
-        return "".join([title_of(e.title), noted(tr(EVIDENCE[self.am.evidence_state(e)]), "#111827"), listing([
+        found = self.am.evidence_history(row.id)
+        e = found["evidence"]
+        out = [title_of(e.title), noted(tr(EVIDENCE[self.am.evidence_state(e)]), "#111827")]
+        if e.corrected_since_review:
+            out.append(noted(tr("Corrected after its review: review it again."), WARN))
+        out.append(listing([
             (tr("Where it is kept"), e.reference), (tr("Source"), e.source), (tr("Period"), period(e)),
-            (tr("Expires"), e.expires), (tr("Limitations"), e.limitations), (tr("Controls"), self.keys(e))]),
-            noted(f"{e.reviewed_by}, {e.reviewed_on}") if e.reviewed_by else ""])
+            (tr("Expires"), e.expires), (tr("Limitations"), e.limitations), (tr("Controls"), self.keys(e))]))
+        if found["reviews"]:
+            out.append(heading(tr("Reviews")))
+        for r in reversed(found["reviews"]):
+            then = r.looked_at                      # what it was, where it has been corrected since
+            out += [noted(tr(EVIDENCE[r.state]), "#111827"), listing([
+                (tr("Limitations"), r.limitations),
+                (tr("Looked at"), then["reference"] if then["reference"] != e.reference else None),
+                (tr("Period then"), self.dates(then) if self.dates(then) != period(e) else None)]),
+                noted(f"{r.reviewed_by}, {r.reviewed_on}")]
+        if found["corrections"]:
+            out.append(heading(tr("Corrections")))
+        for c in reversed(found["corrections"]):
+            out += [listing([(tr(CORRECTED[name]), f"{self.value(name, old)} → {self.value(name, new)}")
+                             for name, (old, new) in c.changes.items()]),
+                    wording(c.reason), noted(f"{c.corrected_by}, {c.created_at.date()}")]
+        return "".join(out)
+
+    @staticmethod
+    def dates(facts: Dict[str, Any]) -> str:
+        start, end = facts["period_start"], facts["period_end"]
+        return f"{start or ''} – {end or ''}" if start or end else ""
+
+    def value(self, name: str, value: Any) -> str:
+        if name == "control_ids":
+            value = ", ".join(self.controls.get(i, i) for i in value)
+        return str(value or tr("nothing"))
 
 
 # -- what needs attention ----------------------------------------------------------------------------------------
@@ -548,6 +584,7 @@ ATTENTION: Tuple[Tuple[str, str, str, str, bool], ...] = (
     ("reviews_overdue", "Control to be assessed again", "control", "", True),
     ("reports_expired", "Report expired", "report", "expires", True),
     ("evidence_expired", "Evidence expired", "evidence", "", True),
+    ("evidence_corrected", "Evidence corrected after its review", "evidence", "", False),
     ("reports_expiring", "Report expires soon", "report", "expires", False),
     ("assessed_on_an_older_version", "Concluded on an earlier description", "control", "", False),
     ("insufficient_evidence", "Control without enough evidence", "control", "", False),

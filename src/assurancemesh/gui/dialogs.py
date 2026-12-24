@@ -518,6 +518,34 @@ class EvidenceForm(Form):
             control_ids=self.controls.ticked())
 
 
+class EvidenceCorrectionForm(Form):
+    def __init__(self, parent: Optional[QWidget], am: AssuranceMesh, evidence: Any):
+        e = self.evidence = evidence
+        super().__init__(parent, tr("Correct evidence"), tr(
+            "For what was registered wrongly. What it was is kept, with who corrected it and why. New evidence, e.g. "
+            "for the next period, is registered on its own."))
+        self.am = am
+        self.title = self.line(tr("Title"), e.title)
+        self.reference = self.line(tr("Where it is kept"), e.reference)
+        self.source = self.line(tr("Source"), e.source)
+        self.start = self.line(tr("Covers from"), e.period_start)
+        self.end = self.line(tr("Covers to"), e.period_end)
+        self.expires = self.line(tr("Expires"), e.expires)
+        self.controls = control_ticks(am, e.control_ids or [])
+        self.form.addRow(tr("Controls"), self.controls)
+        self.reason = self.line(tr("Why it is corrected"))
+
+    def save(self) -> Any:
+        fields = {"title": words_of(self.title), "reference": words_of(self.reference),
+                  "source": words_of(self.source), "period_start": day_of(self.start, tr("Covers from")),
+                  "period_end": day_of(self.end, tr("Covers to")),
+                  "expires": day_of(self.expires, tr("Expires"))}
+        new = changed(self.evidence, fields)
+        if set(self.controls.ticked()) != set(self.evidence.control_ids or []):
+            new["control_ids"] = self.controls.ticked()
+        return self.am.correct_evidence(self.evidence.id, words_of(self.reason) or "", **new)
+
+
 class EvidenceReviewForm(Form):
     def __init__(self, parent: Optional[QWidget], am: AssuranceMesh, evidence: Any):
         super().__init__(parent, tr("Review evidence"), evidence.title)

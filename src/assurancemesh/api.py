@@ -204,6 +204,17 @@ def create_app(am: AssuranceMesh, *, open_without_token: bool = False, allowed_h
         b = dict(body)
         return as_dict(am.register_evidence(_pop(b, "title"), _pop(b, "reference"), **b))
 
+    @v1.get("/evidence/{evidence_id}")
+    @needs("viewer")
+    def evidence_history(evidence_id: str) -> Any:
+        return as_dict(am.evidence_history(evidence_id))
+
+    @v1.post("/evidence/{evidence_id}/correct")
+    @needs("editor")
+    def correct_evidence(evidence_id: str, body: Dict[str, Any] = Body(...)) -> Any:
+        b = dict(body)
+        return as_dict(am.correct_evidence(evidence_id, _pop(b, "reason"), **b))
+
     @v1.post("/evidence/{evidence_id}/review")
     @needs("editor")
     def review_evidence(evidence_id: str, body: Dict[str, Any] = Body(...)) -> Any:
