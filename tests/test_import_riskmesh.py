@@ -69,3 +69,17 @@ def test_how_a_test_was_done_is_moved_whole_or_marked(am, event, stored, stays):
     said = [n for n in notes if "not moved" in n]
     assert said == ([f"Backup, test of 2026-03-31: {stays} not moved, see RiskMesh."] if stays else [])
     assert import_riskmesh.apply(am, data)["notes"] == []       # already here: nothing left to say
+
+
+def test_references_to_every_framework_are_moved_or_named(am):  # noqa: F811
+    refs = ["A.8.13", "A.12.6.1", "CIS 11.2", "GDPR Art. 32", "NIS2 Art. 21.2(d)", "PR.AA-01", "Access policy 4.2",
+            "GOV-01"]
+    data = {"version": 1, "controls": [{"id": "c-1", "name": "Backup", "iso_refs": refs}]}
+    notes = import_riskmesh.apply(am, data)["notes"]
+    assert [(r["framework"], r["version"], r["ref"]) for r in am.controls()[0].framework_refs] == [
+        ("ISO/IEC 27001", "2022", "A.8.13"), ("ISO/IEC 27001", "2013", "A.12.6.1"),
+        ("CIS Controls", "not stated", "11.2"), ("GDPR", "2016/679", "Art. 32"),
+        ("NIS2", "2022/2555", "Art. 21.2(d)"), ("NIST CSF", "not stated", "PR.AA-01"),
+        ("Access policy", "not stated", "4.2")]
+    assert len(notes) == 2 and "'GOV-01'" in notes[0] and "Backup" in notes[0]
+    assert "Access policy, CIS Controls, NIST CSF" in notes[1]
