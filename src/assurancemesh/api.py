@@ -127,8 +127,8 @@ def create_app(am: AssuranceMesh, *, open_without_token: bool = False, allowed_h
 
     @v1.get("/controls/{control}")
     @needs("viewer")
-    def get_control(control: str) -> Any:
-        return as_dict(am.control(control))
+    def get_control(control: str, within_days: int = Query(30, ge=1, le=366)) -> Any:
+        return as_dict(am.control(control, within_days))
 
     @v1.get("/controls/{control}/status")
     @needs("viewer")

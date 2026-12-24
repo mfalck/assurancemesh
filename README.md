@@ -30,6 +30,8 @@ them together: [CoreMesh's guide](https://github.com/mfalck/coremesh/blob/main/d
 - **A report shows nothing for a control it does not cover.** An assurance report is linked to controls
   by the person who reviewed it, with what it covers, the carve-outs, the controls the customer must have
   itself, and the exceptions.
+- **A missing period is not a conclusion.** A period without proof that a control ran is shown, to be looked into. It
+  changes no assessment, and does not say that the control did not run.
 - **A risk acceptance is recorded, not made.** A finding is accepted with who decided, when, until when,
   why, and whether internally, by the customer or by a regulator; the three are not inferred from each
   other.
@@ -80,6 +82,23 @@ read from PDF gets its supplier in the form.
 
 The command line adds, imports and lists controls, and imports and lists findings and reports. Files are read by the
 desktop program and the command line, not over the API; everything can be recorded over the API.
+
+### Periods without proof
+
+A control that runs daily, weekly, monthly, quarterly or yearly should leave proof each time. `overview`, "Needs attention"
+and the control itself show the finished periods since it was implemented that have none.
+
+- **Periods:** calendar months for daily, weekly and monthly controls, else calendar quarters and years. The current one is
+  not counted, nor are controls that run continuously or as needed, or are retired. When a control is implemented inside a
+  period, only the days from then on count.
+- **Proof:** evidence linked to the control, unless a review found it not sufficient, and performed tests of whether it
+  works, whatever their result. Both count for the period they state; **without a start and an end they count for none**.
+  Evidence that has expired still counts for its period. Assurance reports from others do not count.
+- **Covered in part:** a month must be covered to its last day, by one document or several, else the days that lack are
+  shown. In a quarter or a year the control runs once, so proof from inside it is enough.
+- **Implemented in several places:** each is counted for itself. A test can name the place it is about. Evidence cannot, and
+  counts for all of them, so evidence from one place can hide that another has none. Only places where the control is
+  implemented now are counted.
 
 ### Controls from Excel
 
@@ -162,6 +181,8 @@ no text and is refused, as is one over 20 MB or 600 pages.
 | `GET /api/v1/controls/{id}/status` | the latest conclusion per dimension, with who and when, whether it was on the current description, failed tests since, the tests performed with their exceptions, and open findings by severity |
 | `GET /api/v1/controls/status` | the same for every control, or with `?changed_since=` for those changed since then. ContractMesh reads this |
 | `GET /api/v1/controls`, `/controls/{id}`, `/findings`, `/reports` | the controls with their versions, implementations and tests, the findings and the assurance reports. RiskMesh reads these (`riskmesh sync`) |
+| `GET /api/v1/controls/{id}` | also `missing_periods`, the periods without proof that the control ran, and `evidence_expiring`, its evidence that expires within `?within_days=` (30) |
+| `GET /api/v1/overview` | what needs attention, with `missing_periods` for each control that has any, and `evidence_expiring` |
 
 The exception rate is the exceptions over the items tested, and is `null` when no items were counted:
 RiskMesh decides what it means for a risk.
@@ -191,6 +212,15 @@ guards and correlation ids, and CSV exports that a spreadsheet does not run as f
 RiskMesh export would add, and what stays in RiskMesh (a control's effect on risks, its cost and lifetime);
 `--apply` adds them with RiskMesh's ids. No conclusion is made up: every dimension starts not assessed. Try it
 on a copy of the database first.
+
+Who did a control test, its method, dimension, sample and exceptions come along when RiskMesh can read all of it back
+unchanged. Otherwise the test says `recorded in RiskMesh`, RiskMesh keeps its own details, and the notes name what
+was not moved: a method in other words, for example, or where the evidence is kept.
+
+A control's references are moved with their framework: `CIS 7.1`, `GDPR Art. 32` or `Access policy 4.2`. RiskMesh keeps
+no version of CIS Controls, NIST CSF or a policy, so it is "not stated" until you write it. A reference that does not
+name its framework, such as `GOV-01`, is not moved, and is named. Use a RiskMesh whose sync reads every framework (its
+changelog says so): an earlier one keeps only the ISO/IEC 27001 references of a control.
 
 ## Licence
 

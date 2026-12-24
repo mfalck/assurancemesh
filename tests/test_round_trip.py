@@ -39,6 +39,9 @@ def test_moving_and_syncing_back_changes_nothing_in_riskmesh(tmp_path):
 
     svc = RiskService(MemoryRepository())
     seed_demo(svc)
+    first = svc.repo.list(rm.Control)[0]
+    svc.update_control(first.id, iso_refs=[*first.iso_refs, "A.12.6.1", "CIS 11.2", "GDPR Art. 32", "NIS2 21.2.a",
+                                           "PR.AA-01", "Access policy 4.2"])
     data = svc.export_data()
     cm = ContractMesh(cdb.open_database(f"sqlite:///{tmp_path / 'cm.db'}"), actor="migration")
     am = AssuranceMesh(adb.open_database(f"sqlite:///{tmp_path / 'am.db'}"), actor="migration")
@@ -63,3 +66,39 @@ def test_moving_and_syncing_back_changes_nothing_in_riskmesh(tmp_path):
     sync(svc, "https://contractmesh.test", "https://assurancemesh.test", clients=clients)
     assert "FAILED" in [e.status for e in svc.repo.list(rm.ControlEvent) if e.control_id == control.id]
     assert svc.verify_audit()["ok"] and cm.verify_audit()["ok"] and am.verify_audit()["ok"]
+
+
+def test_how_a_test_was_done_comes_back_as_it_was(tmp_path):
+    from itertools import product
+
+    from riskmesh.domain import models as rm
+    from riskmesh.services import RiskService
+    from riskmesh.services.integration import owned_elsewhere, sync
+    from riskmesh.storage import MemoryRepository
+
+    svc = RiskService(MemoryRepository())
+    unit = svc.create_business_unit("IT operations")
+    control = svc.create_control(unit.id, "Backup")
+    full = {"tester": "Test Person", "method": "reperformance", "dimension": "DESIGN", "sample_size": 25,
+            "exceptions": 0}
+    variants = [{}, {"tester": "Test Person"}, full, *({**full, **other} for other in (
+        {"tester": None}, {"method": None}, {"method": "inspection"}, {"method": "Re-performance"},
+        {"method": "walkthrough"}, {"dimension": None}, {"exceptions": 2}, {"exceptions": None}, {"sample_size": None},
+        {"evidence": "Binder 4"}))]
+    for kind, status, how in product(("TEST", "REVIEW", "AUDIT"), ("PASSED", "FAILED", "PARTIAL"), variants):
+        svc.create_control_event(control.id, "2026-03-31", event_type=kind, status=status, **how)
+
+    def state():
+        return {e.id: e.to_dict() for e in svc.repo.list(rm.ControlEvent)}
+
+    before = state()
+    am = AssuranceMesh(adb.open_database(f"sqlite:///{tmp_path / 'am.db'}"), actor="migration")
+    aimp.apply(am, svc.export_data())
+    with am.read() as s:
+        moved = [t.performed_by for t in s.query(aimp.models.ControlTest)]
+    assert len(moved) == len(before) and {"Test Person", aimp.RECORDED_THERE} == set(moved)
+    svc.owned = owned_elsewhere(None, "https://assurancemesh.test")
+    report = sync(svc, None, "https://assurancemesh.test",
+                  clients={"AssuranceMesh": Client(assurance_app(am), am.create_token("riskmesh", "viewer"))})
+    assert report == {"AssuranceMesh": {"created": 0, "updated": 0}}
+    assert state() == before
