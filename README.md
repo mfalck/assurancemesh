@@ -70,7 +70,7 @@ database as the command line; its address is shown at the bottom left.
 - **Controls:** search and filter, read a control with its history, and record a test, a conclusion, a finding, where it
   is in place, and a new description. A conclusion that may no longer hold is marked, with why.
 - **Needs attention:** what is late, does not work or must be looked at again. Double-click a row to open it.
-- **Findings:** their state and deadline, the evidence they are closed on, and accepted risks.
+- **Findings:** their state and deadline, why a deadline was changed, the evidence they are closed on, and accepted risks.
 - **Reports and evidence:** register where they are kept, and record what a review found. Every review of evidence is
   kept, with who made it, when, and what it looked at. "Correct…" is for a reference that was registered wrongly: what it
   was is kept too, and a review of something else than what is now registered is marked, until someone reviews it again.
@@ -87,17 +87,18 @@ desktop program and the command line, not over the API; everything can be record
 
 ### Periods without proof
 
-A control that runs daily, weekly, monthly, quarterly or yearly should leave proof each time. `overview`, "Needs attention"
+A control that runs daily, weekly, monthly, quarterly, half-yearly or yearly should leave proof each time. `overview`, "Needs attention"
 and the control itself show the finished periods since it was implemented that have none.
 
-- **Periods:** calendar months for daily, weekly and monthly controls, else calendar quarters and years. The current one is
+- **Periods:** calendar months for daily, weekly and monthly controls, else calendar quarters, half-years
+  (from January and from July) and years. The current one is
   not counted, nor are controls that run continuously or as needed, or are retired. When a control is implemented inside a
   period, only the days from then on count.
 - **Proof:** evidence linked to the control, unless a review found it not sufficient, and performed tests of whether it
   works, whatever their result. Both count for the period they state; **without a start and an end they count for none**.
   Evidence that has expired still counts for its period. Assurance reports from others do not count.
 - **Covered in part:** a month must be covered to its last day, by one document or several, else the days that lack are
-  shown. In a quarter or a year the control runs once, so proof from inside it is enough.
+  shown. In a quarter, a half-year or a year the control runs once, so proof from inside it is enough.
 - **Implemented in several places:** each is counted for itself. A test can name the place it is about. Evidence cannot, and
   counts for all of them, so evidence from one place can hide that another has none. Only places where the control is
   implemented now are counted.

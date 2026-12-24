@@ -7,6 +7,10 @@
 - Single sign-on with OpenID Connect (`ASSURANCEMESH_OIDC_*`), with the identity provider RiskMesh and
   ContractMesh use: a person is `issuer|subject` in the audit log, gets the role their claims map to, and a
   session token (`ams_`) of 8 hours. Someone the map gives no role is refused, and the refusal is logged.
+- A control can run half-yearly. Its half-years (from January and from July) without proof are shown, as months, quarters
+  and years are. The Excel import knows "halvårlig", "semi-annual" and the like.
+- Changing or removing a finding's deadline needs a reason (over the API: `X-Change-Reason`). The finding shows each
+  change with what the deadline was, why, who and when, also changes made before this (`GET /findings/{id}/deadlines`).
 
 ### Security
 

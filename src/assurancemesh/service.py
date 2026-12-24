@@ -411,13 +411,28 @@ class AssuranceMesh:
         return self._new(s, f)
 
     def update_finding(self, finding_id: str, reason: Optional[str] = None, **fields: Any) -> Finding:
+        """A deadline that was set is only moved or removed with a reason; see deadline_changes."""
+        reason = (reason or self.caller.reason or "").strip() or None
         with self.write(reason) as s:
             f = self.get(s, Finding, finding_id)
             if f.state == "CLOSED":
                 raise ConflictError("The finding is closed; reopen it to change it.")
+            due = f.due
             self._apply(f, fields, self.FINDING_FIELDS)
+            if due and f.due != due and not reason:
+                raise ValidationError("Say why the deadline is changed.")
             self._check_finding(s, f)
             return f
+
+    def deadline_changes(self, finding_id: str) -> List[Dict[str, Any]]:
+        """Each time the finding's deadline was changed, oldest first: what it was and became, why, who and when. Read
+        from the audit log, so it also holds the changes an imported list made."""
+        with self.read() as s:
+            self.get(s, Finding, finding_id)
+            return [{"before": e["changes"]["due"][0], "after": e["changes"]["due"][1], "reason": e["reason"],
+                     "by": e["actor"], "on": e["timestamp"][:10]}
+                    for e in audit_sql.entries(s, models.AUDIT_LOG, entity_type="Finding", entity_id=finding_id)
+                    if e["action"] == "UPDATE" and "due" in e["changes"]]
 
     def _check_finding(self, s: Session, f: Finding) -> None:
         if not f.key or not f.title:

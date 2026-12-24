@@ -107,9 +107,10 @@ def period(x: Any) -> str:
 
 
 def period_name(name: str) -> str:
-    """2026-03 and 2026 as they are; 2026-Q1 in the user's language."""
-    year, quarter, n = name.partition("-Q")
-    return tr("Q{n} {year}", n=n, year=year) if quarter else name
+    """2026-03 and 2026 as they are; 2026-Q1 and 2026-H1 in the user's language."""
+    year, _, part = name.partition("-")
+    text = {"Q": "Q{n} {year}", "H": "H{n} {year}"}.get(part[:1])
+    return tr(text, n=part[1:], year=year) if text else name
 
 
 def without_proof(missing: Sequence[Dict[str, Any]]) -> List[str]:
@@ -445,6 +446,12 @@ class FindingsPage(ListPage):
                 (tr("Accepted by whom"), tr(ACCEPTANCE.get(a.get("kind", ""), ""))),
                 (tr("Decided by"), a.get("decided_by")),
                 (tr("Decided on"), a.get("decided_on")), (tr("Accepted until"), a.get("until"))])]
+        moved = self.am.deadline_changes(f.id)
+        if moved:
+            out.append(heading(tr("Deadline changed")))
+        for m in reversed(moved):
+            out += [noted(f"{m['before'] or tr('No deadline')} → {m['after'] or tr('No deadline')}", "#111827"),
+                    wording(m["reason"]), noted(f"{m['by']}, {m['on']}")]
         self.buttons[1].setToolTip(tr("A closed finding must be reopened first.") if f.state == "CLOSED" else "")
         return "".join(out)
 

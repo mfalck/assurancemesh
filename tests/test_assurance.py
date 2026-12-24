@@ -219,3 +219,25 @@ def test_roles_are_checked_in_the_service_too(am):
     am.act_as("reader", role="viewer")
     with pytest.raises(PermissionDenied):
         am.create_control("C", "x", "y")
+
+
+def test_a_deadline_is_moved_with_a_reason_that_can_be_read_again(am, control, tokens):
+    f = am.create_finding("F-1", "Not restored", control_id=control.id)
+    am.update_finding(f.id, due="2026-03-31")                             # the first deadline needs no reason
+    for new in ("2026-06-30", None):
+        with pytest.raises(ValidationError, match="Say why the deadline is changed"):
+            am.update_finding(f.id, "  ", due=new)
+    assert am.findings()[0].due == dt.date(2026, 3, 31)
+    am.update_finding(f.id, due="2026-03-31", owner="IT")                 # the same deadline
+    client = TestClient(create_app(am))
+    h = {"Authorization": f"Bearer {tokens['editor']}"}
+    where = f"/api/v1/findings/{f.id}"
+    assert client.patch(where, json={"due": "2026-06-30"}, headers=h).status_code == 422
+    r = client.patch(where, json={"due": "2026-06-30"}, headers={**h, "X-Change-Reason": "Waits for new storage"})
+    assert r.status_code == 200 and r.json()["due"] == "2026-06-30"
+    am.update_finding(f.id, "The system is closed", due=None)
+    seen = client.get(f"{where}/deadlines", headers={"Authorization": f"Bearer {tokens['viewer']}"}).json()
+    assert [(x["before"], x["after"], x["reason"]) for x in seen] == [
+        (None, "2026-03-31", None), ("2026-03-31", "2026-06-30", "Waits for new storage"),
+        ("2026-06-30", None, "The system is closed")]
+    assert all(x["by"] and x["on"] for x in seen)

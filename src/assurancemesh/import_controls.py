@@ -53,7 +53,11 @@ FREQUENCIES = {
     "continuous": "CONTINUOUS", "continuously": "CONTINUOUS", "løbende": "CONTINUOUS", "kontinuerlig": "CONTINUOUS",
     "kontinuerligt": "CONTINUOUS", "daily": "DAILY", "daglig": "DAILY", "dagligt": "DAILY", "weekly": "WEEKLY",
     "ugentlig": "WEEKLY", "ugentligt": "WEEKLY", "monthly": "MONTHLY", "månedlig": "MONTHLY", "månedligt": "MONTHLY",
-    "quarterly": "QUARTERLY", "kvartalsvis": "QUARTERLY", "kvartalsvist": "QUARTERLY", "yearly": "YEARLY",
+    "quarterly": "QUARTERLY", "kvartalsvis": "QUARTERLY", "kvartalsvist": "QUARTERLY",
+    "half yearly": "HALF_YEARLY", "semi annual": "HALF_YEARLY", "semi annually": "HALF_YEARLY",
+    "semiannual": "HALF_YEARLY", "semiannually": "HALF_YEARLY",
+    "twice a year": "HALF_YEARLY", "halvårlig": "HALF_YEARLY", "halvårligt": "HALF_YEARLY",
+    "hvert halve år": "HALF_YEARLY", "yearly": "YEARLY",
     "annual": "YEARLY", "annually": "YEARLY", "årlig": "YEARLY", "årligt": "YEARLY", "ad hoc": "AD_HOC",
     "when needed": "AD_HOC", "efter behov": "AD_HOC", "ved behov": "AD_HOC"}
 YES_NO = {"yes": True, "y": True, "true": True, "x": True, "ja": True, "automated": True, "automatic": True,

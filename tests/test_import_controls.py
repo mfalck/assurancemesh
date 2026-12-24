@@ -52,6 +52,12 @@ def test_the_word_control_is_the_title_or_what_it_does(header, title, descriptio
     assert (columns.get("title"), columns["description"]) == (title, description)
 
 
+@pytest.mark.parametrize("word", ["Halvårlig", "halvårligt", "Hvert halve år", "Semi-annually", "HALF_YEARLY"])
+def test_a_half_yearly_control_is_recognised(am, word):  # noqa: F811
+    apply(am, [*BACKUP[:4], word, *BACKUP[5:]])
+    assert am.controls()[0].frequency == "HALF_YEARLY"
+
+
 def test_a_plan_writes_nothing_and_apply_concludes_nothing(am):  # noqa: F811
     assert [(i.action, i.key, i.problems, i.warnings) for i in plan(am, BACKUP)] == [("create", "K-1", [], [])]
     assert am.count(models.Control) == 0
