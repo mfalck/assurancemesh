@@ -2,6 +2,7 @@
 
 import datetime as dt
 import html
+from itertools import zip_longest
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
@@ -116,7 +117,7 @@ def without_proof(missing: Sequence[Dict[str, Any]]) -> List[str]:
     covered stands alone, with the days that lack."""
     out: List[str] = []
     first: Optional[Dict[str, Any]] = None
-    for x, after in zip(missing, [*missing[1:], None], strict=True):
+    for x, after in zip_longest(missing, missing[1:]):
         if x["partly"]:
             days = ", ".join(str(d["start"]) if d["start"] == d["end"] else f"{d['start']} – {d['end']}"
                              for d in x["lacks"])

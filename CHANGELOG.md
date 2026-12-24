@@ -14,6 +14,8 @@
 
 ### Fixed
 
+- A control that is in place and lacks proof for no period can be opened in the desktop program again. It showed only an
+  error ("zip() argument 2 is longer than argument 1").
 - The test that every API route names its role checked no route with FastAPI 0.165, which keeps included
   routers nested; it now finds them, and fails if it finds fewer than 20.
 - A test that failed the same day as the assessment, and was recorded after it, is counted as failed since. Only tests
