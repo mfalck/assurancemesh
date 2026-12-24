@@ -2,12 +2,20 @@
 
 ## Unreleased
 
+### Added
+
+- Single sign-on with OpenID Connect (`ASSURANCEMESH_OIDC_*`), with the identity provider RiskMesh and
+  ContractMesh use: a person is `issuer|subject` in the audit log, gets the role their claims map to, and a
+  session token (`ams_`) of 8 hours. Someone the map gives no role is refused, and the refusal is logged.
+
 ### Security
 
 - CoreMesh is installed by address and checksum, not by its name, which anyone could take on PyPI.
 
 ### Fixed
 
+- The test that every API route names its role checked no route with FastAPI 0.165, which keeps included
+  routers nested; it now finds them, and fails if it finds fewer than 20.
 - A test that failed the same day as the assessment, and was recorded after it, is counted as failed since. Only tests
   from the day after were, so ContractMesh was not told.
 - Moving from RiskMesh keeps a control's references to every framework (CIS Controls, GDPR, an internal policy ...). Only
@@ -19,6 +27,8 @@
 
 ### Added
 
+- `import-riskmesh` moves who did a control test, its method, dimension, sample and exceptions, and its notes say what
+  stays in RiskMesh.
 - A desktop program (`assurancemesh gui`, the `gui` extra) in Danish and English: controls with their history, tests and
   conclusions, what needs attention, findings, assurance reports and evidence.
 - Controls from an Excel workbook (`assurancemesh control import`, and in the desktop program): first what each row would
@@ -28,9 +38,14 @@
 - Assurance reports from PDF (`assurancemesh report read` and `report import`, and "From PDF…" in the desktop program; the
   `pdf` extra): a draft that a person corrects before it is stored, with a finding for each exception.
 - `assurancemesh finding list` and `report list`.
+- Periods without proof that a recurring control ran: the finished months, quarters or years since it was implemented that
+  neither evidence nor a performed test covers, for each place it is implemented. In the overview, the API and the desktop
+  program, on the attention page and on the control. A missing period is to be looked into, and changes no conclusion.
+- Evidence that expires soon, beside the evidence that has expired.
 - The history of evidence: every review is kept with what it looked at, and a wrong reference, period or control is
   corrected with a reason, without losing what it was (`GET /evidence/{id}`, `POST /evidence/{id}/correct`, and in the
   desktop program). Evidence corrected after its review is marked. A review from before this version becomes the first.
+  Evidence whose period ends before it starts is refused.
 - Controls with versions and version-aware framework references; implementations for a service, system or
   supplier (references to ContractMesh).
 - Tests with method, period, population, sample and exceptions; assessments of design, implementation and

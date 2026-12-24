@@ -8,7 +8,7 @@ open findings since, so a reader sees when a conclusion no longer fits what happ
 
 import contextlib
 import datetime as dt
-from typing import Any, ClassVar, Dict, Iterator, List, Optional, Sequence, Type, TypeVar
+from typing import Any, ClassVar, Dict, Iterable, Iterator, List, Optional, Sequence, Type, TypeVar
 
 from coremesh import caller as callers
 from coremesh import sql as audit_sql
@@ -20,7 +20,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from . import backup as backups
-from . import db, models
+from . import db, models, periods
 from .models import (
     Assessment,
     AssuranceReport,
@@ -33,6 +33,7 @@ from .models import (
     Finding,
     Implementation,
 )
+from .sso import SESSION_TOKEN as SESSION_PREFIX
 
 T = TypeVar("T", bound=models.Base)
 ROLES = Roles("viewer", "editor", "admin")
@@ -193,16 +194,23 @@ class AssuranceMesh:
             out = [c for c in out if any(r["framework"] == framework for r in c.framework_refs or [])]
         return out
 
-    def control(self, control: str) -> Dict[str, Any]:
-        """A control with its whole history."""
+    def control(self, control: str, within_days: int = 30) -> Dict[str, Any]:
+        """A control with its whole history, the periods without proof that it ran, and its evidence that expires
+        soon."""
+        on = today()
         with self.read() as s:
             c = self._control(s, control)
 
             def rows(cls: Any) -> List[Any]:
                 return list(s.scalars(select(cls).where(cls.control_id == c.id).order_by(cls.created_at)))
-            return {"control": c, "versions": rows(ControlVersion), "implementations": rows(Implementation),
-                    "assessments": rows(Assessment), "tests": rows(ControlTest), "findings": rows(Finding),
-                    "reports": [r for r in s.scalars(select(AssuranceReport)) if c.id in (r.control_ids or [])]}
+            implementations, tests = rows(Implementation), rows(ControlTest)
+            evidence = [e for e in s.scalars(select(Evidence).order_by(Evidence.title))
+                        if c.id in (e.control_ids or [])]
+            return {"control": c, "versions": rows(ControlVersion), "implementations": implementations,
+                    "assessments": rows(Assessment), "tests": tests, "findings": rows(Finding),
+                    "reports": [r for r in s.scalars(select(AssuranceReport)) if c.id in (r.control_ids or [])],
+                    "missing_periods": periods.missing(c, implementations, tests, evidence, on),
+                    "evidence_expiring": _expiring(evidence, on, within_days)}
 
     # -- implementations ------------------------------------------------------------------------------------
 
@@ -619,12 +627,16 @@ class AssuranceMesh:
     def overview(self, within_days: int = 30) -> Dict[str, Any]:
         """What needs attention. Counts and lists only."""
         on = today()
-        soon = on + dt.timedelta(days=within_days)
         statuses = self.statuses()
         with self.read() as s:
+            controls = list(s.scalars(select(Control).order_by(Control.key)))
+            places = _by_control(s.scalars(select(Implementation)))
+            tests = _by_control(s.scalars(select(ControlTest)))
             reports = list(s.scalars(select(AssuranceReport)))
             evidence = list(s.scalars(select(Evidence)))
             findings = [f for f in s.scalars(select(Finding)) if f.state not in ("CLOSED", "VERIFIED")]
+
+        missing = {c.id: periods.missing(c, places.get(c.id, []), tests.get(c.id, []), evidence, on) for c in controls}
 
         def brief(x: Dict[str, Any]) -> Dict[str, Any]:
             return {"id": x["control"]["id"], "key": x["key"]}
@@ -648,13 +660,16 @@ class AssuranceMesh:
             "findings_overdue": [{"id": f.id, "key": f.key, "due": f.due} for f in findings if f.due and f.due < on],
             "acceptances_expired": [{"id": f.id, "key": f.key} for f in findings if f.state == "RISK_ACCEPTED"
                                     and f.acceptance and (date_of(f.acceptance["until"], "until") or on) < on],
-            "reports_expiring": [{"id": r.id, "title": r.title, "expires": r.expires} for r in reports
-                                 if r.expires and on <= r.expires <= soon],
+            # periods without proof that the control ran: to look into, not a conclusion
+            "missing_periods": [{"id": c.id, "key": c.key, "periods": missing[c.id]} for c in controls
+                                if missing[c.id]],
+            "reports_expiring": _expiring(reports, on, within_days),
             "reports_expired": [{"id": r.id, "title": r.title, "expires": r.expires} for r in reports
                                 if r.expires and r.expires < on],
             "reports_not_reviewed": [{"id": r.id, "title": r.title} for r in reports if not r.reviewed_by],
             "evidence_expired": [{"id": e.id, "title": e.title} for e in evidence
                                  if self.evidence_state(e, on) == "EXPIRED"],
+            "evidence_expiring": _expiring(evidence, on, within_days),
             "evidence_corrected": [{"id": e.id, "title": e.title} for e in evidence if e.corrected_since_review],
         }
 
@@ -667,15 +682,19 @@ class AssuranceMesh:
         return out
 
     def restore(self, source: str, replace: bool = False) -> Dict[str, Any]:
-        """Every API token is revoked: one revoked after the backup was made would otherwise be valid again."""
+        """Every API token and session is ended: one revoked after the backup was made would otherwise be
+        valid again."""
         self.need("admin")
         out = backups.restore(self.sessions, source, db.prepare, replace)
         self.record_event("RESTORE", "database", None, {"audit_entries": out["audit_entries"]})
         with self.write("Restored from a backup") as s:
             valid = list(s.scalars(select(models.ApiToken).where(models.ApiToken.revoked.is_(False))))
+            sessions = list(s.scalars(select(models.SsoSession).where(models.SsoSession.revoked.is_(False))))
             for t in valid:
                 t.revoked = True
-        return {**out, "tokens_revoked": len(valid)}
+            for session in sessions:
+                session.revoked = True
+        return {**out, "tokens_revoked": len(valid), "sessions_ended": len(sessions)}
 
     # -- tokens and the audit log ---------------------------------------------------------------------------
 
@@ -705,6 +724,40 @@ class AssuranceMesh:
             if t is None or t.revoked or (expires is not None and expires < audit_sql.now()):
                 raise AuthenticationError("The token is not valid.")
             return t
+
+    # -- single sign-on sessions -------------------------------------------------------------------------------
+
+    def start_session(self, external_id: str, username: str, role: str, hours: float) -> Dict[str, Any]:
+        """A session for someone the identity provider signed in; the token is shown once. Needs no role:
+        the sign-in itself decided it."""
+        one_of(role, ROLES.names, "The role")
+        token = new_token(SESSION_PREFIX)
+        expires = audit_sql.now() + dt.timedelta(hours=hours)
+        with self.sessions() as s, s.begin():
+            s.info.update(self.caller.audit_info(), actor=username, actor_id=external_id, reason="Signed in")
+            self._new(s, models.SsoSession(token_hash=token_hash(token), external_id=external_id[:400],
+                                           username=username[:200], role=role, expires=expires))
+        return {"token": token, "expires": expires.isoformat(), "role": role, "user": username}
+
+    def end_session(self, token: str) -> None:
+        with self.sessions() as s, s.begin():
+            s.info.update(self.caller.audit_info(), reason="Signed out")
+            row = s.scalar(select(models.SsoSession).where(models.SsoSession.token_hash == token_hash(token)))
+            if row is None:
+                raise NotFoundError("That is not a session token.")
+            row.revoked = True
+
+    def resolve_bearer(self, token: str) -> Caller:
+        """Who a bearer token is: an API token (token:<name>) or a person's session (their name and issuer|subject)."""
+        if (token or "").startswith(SESSION_PREFIX):
+            with self.read() as s:
+                row = s.scalar(select(models.SsoSession).where(models.SsoSession.token_hash == token_hash(token)))
+                expires = audit_sql.aware(row.expires) if row is not None else None
+                if row is None or row.revoked or expires is None or expires < audit_sql.now():
+                    raise AuthenticationError("The session is not valid; sign in again.")
+                return Caller(actor=row.username, actor_id=row.external_id, role=row.role)
+        record = self.resolve_token(token)
+        return Caller(actor=f"token:{record.name}", actor_id=record.id, role=record.role)
 
     def audit_log(self, **filters: Any) -> List[Dict[str, Any]]:
         self.need("admin")
@@ -742,6 +795,19 @@ class AssuranceMesh:
                          "frameworks": "; ".join(f"{r['framework']} {r['version']} {r['ref']}"
                                                  for r in c.framework_refs or [])})
         return rows
+
+
+def _expiring(rows: Iterable[Any], on: dt.date, within_days: int) -> List[Dict[str, Any]]:
+    """The reports or evidence that still count, but not for much longer."""
+    return [{"id": x.id, "title": x.title, "expires": x.expires} for x in rows
+            if x.expires and on <= x.expires <= on + dt.timedelta(days=within_days)]
+
+
+def _by_control(rows: Iterable[Any]) -> Dict[str, List[Any]]:
+    out: Dict[str, List[Any]] = {}
+    for x in rows:
+        out.setdefault(x.control_id, []).append(x)
+    return out
 
 
 def _count(values: Any) -> Dict[str, int]:

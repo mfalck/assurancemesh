@@ -16,12 +16,14 @@ from coremesh.http.body_limit import BodyLimitMiddleware
 from coremesh.http.correlation import CorrelationIdMiddleware, current
 from coremesh.http.headers import SecurityHeadersMiddleware
 from coremesh.http.host_check import HostCheckMiddleware
+from coremesh.oidc import STATE_TTL, OidcClient, PendingLogin
 from fastapi import APIRouter, Body, Depends, FastAPI, Header, Query, Request
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import JSONResponse, RedirectResponse, Response
 from sqlalchemy import inspect as sa_inspect
 
 from . import models
 from .service import ROLES, AssuranceMesh
+from .sso import SESSION_TOKEN, SsoSettings
 
 needs = ROLES.needs
 
@@ -43,7 +45,11 @@ def as_dict(obj: Any) -> Any:
 
 
 def create_app(am: AssuranceMesh, *, open_without_token: bool = False, allowed_hosts: Any = (),
-               docs: bool = False) -> FastAPI:
+               docs: bool = False, sso: Optional[SsoSettings] = None, oidc_client: Any = None) -> FastAPI:
+    """open_without_token: no sign-in (one person, this computer only; the host check refuses the rest).
+    sso: people sign in with the identity provider (oidc_client replaces CoreMesh's client in tests)."""
+    if sso is not None and open_without_token:
+        raise ValueError("Single sign-on and --no-login exclude each other.")
     from . import __version__
     app = FastAPI(title="AssuranceMesh", version=__version__, docs_url="/docs" if docs else None,
                   redoc_url=None, openapi_url="/openapi.json" if docs else None)
@@ -72,18 +78,30 @@ def create_app(am: AssuranceMesh, *, open_without_token: bool = False, allowed_h
         where = {"method": request.method, "path": request.url.path,
                  "address": request.client.host if request.client else "-"}
         try:
-            record = am.resolve_token(token)
+            who = am.resolve_bearer(token)
         except AuthenticationError:
             caller.actor = "anonymous"
             am.record_event("REFUSED", "request", None, {"why": "no valid token", **where})
             raise
-        caller.actor, caller.actor_id, caller.role = f"token:{record.name}", record.id, record.role
-        decision = ROLES.decide(record.role, role)
+        caller.actor, caller.actor_id, caller.role = who.actor, who.actor_id, who.role
+        decision = ROLES.decide(who.role, role)
         if not decision:
             am.record_event("REFUSED", "request", None, {"why": decision.reason, **where})
-            raise PermissionDenied(f"This needs the role {role}; you have {record.role}.")
+            raise PermissionDenied(f"This needs the role {role}; you have {who.role}.")
 
     v1 = APIRouter(prefix="/api/v1", dependencies=[Depends(authorize)])
+    if sso is not None:
+        app.include_router(_sso_routes(am, sso, oidc_client or OidcClient(sso.oidc)))
+
+    @v1.post("/auth/logout")
+    @needs("viewer")
+    def logout(authorization: Optional[str] = Header(None)) -> Any:
+        """Ends the session the request was made with (a person's; an API token is revoked by an admin)."""
+        token = (authorization or "")[7:].strip()
+        if not token.startswith(SESSION_TOKEN):
+            raise ValidationError("Only a session from single sign-on is ended here.")
+        am.end_session(token)
+        return {"signed_out": True}
 
     @app.get("/health")
     def health() -> Dict[str, Any]:
@@ -109,8 +127,8 @@ def create_app(am: AssuranceMesh, *, open_without_token: bool = False, allowed_h
 
     @v1.get("/controls/{control}")
     @needs("viewer")
-    def get_control(control: str) -> Any:
-        return as_dict(am.control(control))
+    def get_control(control: str, within_days: int = Query(30, ge=1, le=366)) -> Any:
+        return as_dict(am.control(control, within_days))
 
     @v1.get("/controls/{control}/status")
     @needs("viewer")
@@ -249,6 +267,43 @@ def create_app(am: AssuranceMesh, *, open_without_token: bool = False, allowed_h
 
     app.include_router(v1)
     return app
+
+
+PUBLIC = ("/api/v1/auth/oidc/login", "/api/v1/auth/oidc/callback")   # before anyone has signed in
+
+
+def _sso_routes(am: AssuranceMesh, sso: SsoSettings, client: Any) -> APIRouter:
+    """Sign-in with the identity provider. The answer to the callback is the session token, shown once."""
+    router = APIRouter(prefix="/api/v1/auth/oidc")
+    cookie_path = "/api/v1/auth/oidc"
+
+    @router.get("/login")
+    def login() -> Any:
+        url, cookie = client.begin()
+        response = RedirectResponse(url, status_code=302)
+        response.set_cookie(client.cookie, cookie, max_age=STATE_TTL, path=cookie_path, httponly=True,
+                            secure=client.secure, samesite="lax")
+        return response
+
+    @router.get("/callback")
+    def callback(request: Request, code: str = "", state: str = "", error: str = "") -> Any:
+        am.begin_request(Caller(actor="anonymous", correlation_id=current()))
+        if error or not code:
+            raise AuthenticationError("The identity provider did not sign you in.")
+        pending = PendingLogin.from_cookie(request.cookies.get(client.cookie), state)
+        identity = client.to_identity(client.complete(code, pending))
+        role = sso.role_for(identity.claims, ROLES)
+        if role is None:
+            am.record_event("REFUSED", "request", None, {
+                "why": "single sign-on gave no role", "user": identity.username,
+                "external_id": identity.external_id, "address": request.client.host if request.client else "-"})
+            raise PermissionDenied(f"{identity.username} has no role in AssuranceMesh; ask an administrator.")
+        session = am.start_session(identity.external_id, identity.username, role, sso.session_hours)
+        response = JSONResponse(session, headers={"Cache-Control": "no-store"})
+        response.delete_cookie(client.cookie, path=cookie_path, secure=client.secure, httponly=True)
+        return response
+
+    return router
 
 
 def _answer(code: int) -> Callable[..., Any]:

@@ -243,5 +243,16 @@ class ApiToken(Audited, Base):
     revoked: Mapped[bool] = mapped_column(Boolean, default=False)
 
 
+class SsoSession(Audited, Base):
+    """A sign-in with the identity provider: the person, the role their claims gave, and until when."""
+    __tablename__ = "sso_sessions"
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    external_id: Mapped[str] = mapped_column(String(400))                 # issuer|subject: the same in every Mesh app
+    username: Mapped[str] = mapped_column(String(200))
+    role: Mapped[str] = mapped_column(String(20))
+    expires: Mapped[dt.datetime] = mapped_column()
+    revoked: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
 SECRET_FIELDS = ("token_hash",)
 OWN_TABLES = {"controls", "implementations", "api_tokens", "audit_log"}    # what tells a backup as ours

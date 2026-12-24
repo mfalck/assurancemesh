@@ -23,7 +23,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .. import import_controls, import_findings, report_pdf, sheets
+from .. import import_controls, import_findings, periods, report_pdf, sheets
 from ..service import AssuranceMesh
 from . import dialogs
 from .i18n import tr, tr_message
@@ -103,6 +103,31 @@ def noted(text: str, colour: str = "#64748b") -> str:
 
 def period(x: Any) -> str:
     return f"{x.period_start or ''} – {x.period_end or ''}" if x.period_start or x.period_end else ""
+
+
+def period_name(name: str) -> str:
+    """2026-03 and 2026 as they are; 2026-Q1 in the user's language."""
+    year, quarter, n = name.partition("-Q")
+    return tr("Q{n} {year}", n=n, year=year) if quarter else name
+
+
+def without_proof(missing: Sequence[Dict[str, Any]]) -> List[str]:
+    """The periods of one implementation, those that follow each other as one: 2026-03 – 2026-05. One that is partly
+    covered stands alone, with the days that lack."""
+    out: List[str] = []
+    first: Optional[Dict[str, Any]] = None
+    for x, after in zip(missing, [*missing[1:], None], strict=True):
+        if x["partly"]:
+            days = ", ".join(str(d["start"]) if d["start"] == d["end"] else f"{d['start']} – {d['end']}"
+                             for d in x["lacks"])
+            out.append(tr("{period} in part (lacks {days})", period=period_name(x["period"]), days=days))
+            continue
+        first = first or x
+        if after is None or after["partly"] or after["start"] != x["end"] + dt.timedelta(days=1):
+            names = [period_name(first["period"]), period_name(x["period"])]
+            out.append(names[0] if first is x else " – ".join(names))
+            first = None
+    return out
 
 
 class ListPage(Page):
@@ -299,6 +324,7 @@ class ControlsPage(ListPage):
                 (tr("Implemented on"), i.implemented_on), (tr("Environment"), i.environment),
                 (tr("Function"), i.function), (tr("Service"), (i.service or {}).get("label")),
                 (tr("Supplier"), (i.supplier or {}).get("label")), *people, (tr("How"), i.description)])]
+        out += self.proof(d)
         if d["tests"]:
             out.append(heading(tr("Tests")))
         for t in sorted(d["tests"], key=lambda t: (t.performed_on, t.created_at), reverse=True):
@@ -321,6 +347,30 @@ class ControlsPage(ListPage):
         for x in reversed(d["versions"][:-1]):
             out += [noted(tr("Version {n}", n=x.number)), wording(x.description)]
         return "".join(out)
+
+    @staticmethod
+    def proof(d: Dict[str, Any]) -> List[str]:
+        """Whether there is proof that the control ran in every period, and which evidence runs out."""
+        c, out = d["control"], []
+        if c.state == "ACTIVE" and c.frequency in periods.MONTHS:
+            out.append(heading(tr("Proof that it ran")))
+            places = periods.counted(d["implementations"])
+            for i in places:
+                lacks = without_proof([x for x in d["missing_periods"] if x["implementation_id"] == i.id])
+                since = tr("{place}, since {date}", place=i.scope, date=i.implemented_on)
+                said = (tr("no proof for {periods}", periods=", ".join(lacks)) if lacks
+                        else tr("no finished period lacks proof"))
+                out.append(noted(f"{since}: {said}", WARN if lacks else "#111827"))
+            if not places:
+                out.append(noted(tr("Not counted: it is not implemented anywhere yet.")))
+            elif d["missing_periods"]:
+                out.append(noted(tr("Look into it: the control may have run without the proof being registered. "
+                                    "Evidence and tests count for the period they state.")))
+            if len(places) > 1:
+                out.append(noted(tr("Evidence counts for every place, as it does not say which one it is about.")))
+        out += [noted(tr("Evidence expires soon: {title}, {date}", title=e["title"], date=e["expires"]), WARN)
+                for e in d["evidence_expiring"]]
+        return out
 
     def edit(self) -> None:
         self.ask(dialogs.ControlForm(self, self.am, self.shown["control"]))
@@ -575,7 +625,8 @@ class EvidencePage(ListPage):
 
 # -- what needs attention ----------------------------------------------------------------------------------------
 
-# (in the overview, what it is called, the page it opens, the field with its date, whether it is late or wrong)
+# (in the overview, what it is called, the page it opens, the field with its date or periods, whether it is late or
+# wrong)
 ATTENTION: Tuple[Tuple[str, str, str, str, bool], ...] = (
     ("ineffective", "Control that does not work", "control", "", True),
     ("failed_tests_since_assessment", "Test failed after the conclusion", "control", "", True),
@@ -584,8 +635,10 @@ ATTENTION: Tuple[Tuple[str, str, str, str, bool], ...] = (
     ("reviews_overdue", "Control to be assessed again", "control", "", True),
     ("reports_expired", "Report expired", "report", "expires", True),
     ("evidence_expired", "Evidence expired", "evidence", "", True),
+    ("missing_periods", "Period without proof", "control", "lacks", False),
     ("evidence_corrected", "Evidence corrected after its review", "evidence", "", False),
     ("reports_expiring", "Report expires soon", "report", "expires", False),
+    ("evidence_expiring", "Evidence expires soon", "evidence", "expires", False),
     ("assessed_on_an_older_version", "Concluded on an earlier description", "control", "", False),
     ("insufficient_evidence", "Control without enough evidence", "control", "", False),
     ("reports_not_reviewed", "Report not reviewed", "report", "", False),
@@ -608,7 +661,7 @@ class AttentionPage(Page):
         bar.addWidget(self.within)
         self.body.addLayout(bar)
         self.kinds = Table([tr("What"), tr("Count")], stretch=0)
-        self.items = Table([tr("Number"), tr("Title"), tr("Date")])
+        self.items = Table([tr("Number"), tr("Title"), tr("Date or period")])
         split = QSplitter()
         split.setChildrenCollapsible(False)
         split.addWidget(self.kinds)
@@ -629,6 +682,8 @@ class AttentionPage(Page):
         ok, found = guarded(self, read)
         self.board, self.names = found if ok else ({}, {})
         b: Dict[str, Any] = self.board
+        for x in b.get("missing_periods", []):
+            x["lacks"] = self.lacks(x["periods"])
         rows = [(key, name, late) for key, name, _, _, late in ATTENTION if b.get(key)]
         self.kinds.fill([[tr(name), len(b[key])] for key, name, _ in rows], [key for key, _, _ in rows],
                         {(i, 1): "bad" for i, (_, _, late) in enumerate(rows) if late})
@@ -643,6 +698,15 @@ class AttentionPage(Page):
         if self.kinds.key() is None and rows:
             self.kinds.setCurrentCell(0, 0)
         self.show_items()
+
+    @staticmethod
+    def lacks(missing: Sequence[Dict[str, Any]]) -> str:
+        """The first of the periods, in short; the control's own page has them all, and where."""
+        seen: Dict[str, Dict[str, Any]] = {}
+        for x in sorted(missing, key=lambda x: (x["end"], x["start"])):
+            seen.setdefault(x["period"], x)
+        names = without_proof([{**x, "partly": False} for x in seen.values()])
+        return ", ".join(names[:3]) + (" …" if len(names) > 3 else "")
 
     def _entry(self) -> Any:
         chosen = self.kinds.key()

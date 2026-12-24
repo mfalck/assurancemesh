@@ -114,3 +114,23 @@ def test_a_viewer_corrects_nothing(am, evidence):  # noqa: F811
     am.act_as("reader", role="viewer")
     with pytest.raises(PermissionDenied):
         am.correct_evidence(evidence.id, "x", reference="case 71")
+
+
+def test_a_corrected_period_counts_as_proof_for_the_period_it_became(am):  # noqa: F811
+    c = am.create_control("C-1", "Access review", "Each year.", frequency="YEARLY")
+    am.add_implementation(c.id, "Everywhere", state="IMPLEMENTED", implemented_on="2024-01-01")
+    e = am.register_evidence("Review", "case 1", control_ids=[c.id], period_start="2023-01-01", period_end="2023-12-31")
+    am.review_evidence(e.id, "SUPPORTS_CONTROL", "Ann")
+
+    def lacking():
+        return {p["period"] for x in am.overview()["missing_periods"] for p in x["periods"]}
+    assert "2024" in lacking()
+    am.correct_evidence(e.id, "The year was wrong", period_start="2024-01-01", period_end="2024-12-31")
+    assert "2024" not in lacking()
+
+
+def test_the_correction_names_who_is_signed_in(am, evidence):  # noqa: F811
+    client = TestClient(create_app(am))
+    client.post(f"/api/v1/evidence/{evidence.id}/correct", json={"reason": "Wrong case", "reference": "case 71"},
+                headers={"Authorization": f"Bearer {am.create_token('lead', 'editor')}"})
+    assert am.evidence_history(evidence.id)["corrections"][0].corrected_by == "token:lead"
