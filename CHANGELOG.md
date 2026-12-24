@@ -2,12 +2,20 @@
 
 ## Unreleased
 
+### Added
+
+- Single sign-on with OpenID Connect (`ASSURANCEMESH_OIDC_*`), with the identity provider RiskMesh and
+  ContractMesh use: a person is `issuer|subject` in the audit log, gets the role their claims map to, and a
+  session token (`ams_`) of 8 hours. Someone the map gives no role is refused, and the refusal is logged.
+
 ### Security
 
 - CoreMesh is installed by address and checksum, not by its name, which anyone could take on PyPI.
 
 ### Fixed
 
+- The test that every API route names its role checked no route with FastAPI 0.165, which keeps included
+  routers nested; it now finds them, and fails if it finds fewer than 20.
 - A test that failed the same day as the assessment, and was recorded after it, is counted as failed since. Only tests
   from the day after were, so ContractMesh was not told.
 - Moving from RiskMesh keeps a control's references to every framework (CIS Controls, GDPR, an internal policy ...). Only

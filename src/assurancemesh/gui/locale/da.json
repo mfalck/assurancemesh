@@ -318,6 +318,8 @@
  "A token lasts from 1 to 3650 days.": "Et token varer fra 1 til 3650 dage.",
  "No token named {}.": "Der er intet token, der hedder {}.",
  "The token is not valid.": "Tokenet er ikke gyldigt.",
+ "That is not a session token.": "Det er ikke et sessionstoken.",
+ "The session is not valid; sign in again.": "Sessionen er ikke gyldig; log ind igen.",
  "A column is chosen twice.": "En kolonne er valgt to gange.",
  "Also store the {n} changed": "Gem også de {n} ændrede",
  "Before: {value}": "Før: {value}",

@@ -3,6 +3,7 @@ The command line. It works on the database directly, as the person who can open 
 ContractMesh, RiskMesh and more than one person.
 
   ASSURANCEMESH_DB   the database (default: assurancemesh.db here); a SQLAlchemy address for PostgreSQL
+  ASSURANCEMESH_OIDC_...  single sign-on for `serve`, see assurancemesh/sso.py
 """
 
 import argparse
@@ -22,6 +23,13 @@ from coremesh.urls import without_password
 from . import __version__, db, models
 from .api import as_dict, create_app
 from .service import AssuranceMesh
+
+
+def sso_settings() -> Any:
+    """Single sign-on from the environment, or None. A setting that cannot be used stops the program."""
+    from .service import ROLES
+    from .sso import from_environment
+    return from_environment(os.environ, ROLES)
 
 
 def database_url() -> str:
@@ -224,12 +232,14 @@ def _run(args: argparse.Namespace) -> int:
         if args.no_login and not is_local(args.host):
             print("--no-login only on this computer (127.0.0.1 or localhost).", file=sys.stderr)
             return 1
-        if not args.no_login and am.count(models.ApiToken) == 0:
+        sso = None if args.no_login else sso_settings()
+        if not args.no_login and sso is None and am.count(models.ApiToken) == 0:
             print("There is no API token yet: make one with `assurancemesh token create <name> --role admin`, "
-                  "or run with --no-login on this computer.", file=sys.stderr)
+                  "set up single sign-on (ASSURANCEMESH_OIDC_ISSUER), or run with --no-login on this computer.",
+                  file=sys.stderr)
             return 1
         import uvicorn
-        uvicorn.run(create_app(am, open_without_token=args.no_login, docs=args.docs), host=args.host,
+        uvicorn.run(create_app(am, open_without_token=args.no_login, docs=args.docs, sso=sso), host=args.host,
                     port=args.port, server_header=False)
         return 0
     if args.command == "token":

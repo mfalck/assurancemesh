@@ -18,6 +18,16 @@ SERVICE = {"app": "contractmesh", "type": "service", "id": "svc-1", "label": "Cu
 SUPPLIER = {"app": "contractmesh", "type": "supplier", "id": "sup-1", "label": "Example Hosting A/S"}
 
 
+def api_routes(app):
+    """(path, endpoint) of every route, also those in included routers (FastAPI 0.165 keeps them nested)."""
+    for route in app.routes:
+        nested = getattr(route, "effective_route_contexts", None)
+        if nested is not None:
+            yield from ((c.path, c.endpoint) for c in nested())
+        else:
+            yield getattr(route, "path", ""), getattr(route, "endpoint", None)
+
+
 @pytest.fixture
 def am(tmp_path):
     return AssuranceMesh(db.open_database(f"sqlite:///{tmp_path / 'am.db'}"), actor="tester")
@@ -175,8 +185,9 @@ def tokens(am):
 
 def test_every_route_has_a_role_and_tokens_decide(am, tokens):
     app = create_app(am)
-    assert [r.path for r in app.routes if getattr(r, "path", "").startswith("/api/")
-            and Roles.required(r.endpoint) is None] == []
+    routes = [(path, endpoint) for path, endpoint in api_routes(app) if path.startswith("/api/")]
+    assert len(routes) > 20
+    assert [path for path, endpoint in routes if Roles.required(endpoint) is None] == []
     client = TestClient(app)
     assert client.get("/api/v1/controls").status_code == 401
     body = {"key": "C-1", "title": "Backup", "description": "Daily."}
