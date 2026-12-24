@@ -206,6 +206,10 @@ RiskMesh export would add, and what stays in RiskMesh (a control's effect on ris
 `--apply` adds them with RiskMesh's ids. No conclusion is made up: every dimension starts not assessed. Try it
 on a copy of the database first.
 
+Who did a control test, its method, dimension, sample and exceptions come along when RiskMesh can read all of it back
+unchanged. Otherwise the test says `recorded in RiskMesh`, RiskMesh keeps its own details, and the notes name what
+was not moved: a method in other words, for example, or where the evidence is kept.
+
 A control's references are moved with their framework: `CIS 7.1`, `GDPR Art. 32` or `Access policy 4.2`. RiskMesh keeps
 no version of CIS Controls, NIST CSF or a policy, so it is "not stated" until you write it. A reference that does not
 name its framework, such as `GOV-01`, is not moved, and is named. Use a RiskMesh whose sync reads every framework (its
