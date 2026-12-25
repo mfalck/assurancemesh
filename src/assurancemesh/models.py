@@ -8,6 +8,8 @@ Rules the model keeps:
   and implementing it does not make it effective: each is NOT_ASSESSED until someone concludes otherwise.
 - Tests, assessments and control versions are added, never changed. The newest assessment of a dimension
   is the current one; the earlier ones stay as history.
+- A control objective says what must be achieved, as a target that can be measured. That a measurement reaches the
+  target, or that its controls work, does not make it met: a person concludes that.
 - Nothing here knows contracts or risks. Services and suppliers are references to ContractMesh
   (app, type, id, label); RiskMesh reads the controls' status over the API.
 - Every insert, update and delete is in the audit log, in the same transaction (coremesh.sql).
@@ -18,7 +20,7 @@ from typing import Any, ClassVar, Dict, List, Optional
 
 from coremesh import sql as audit_sql
 from coremesh.sso import SessionColumns
-from sqlalchemy import JSON, Boolean, Date, ForeignKey, Integer, MetaData, String, Text, UniqueConstraint
+from sqlalchemy import JSON, Boolean, Date, Float, ForeignKey, Integer, MetaData, String, Text, UniqueConstraint
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 new_id, now = audit_sql.new_id, audit_sql.now
@@ -62,7 +64,67 @@ REPORT_KINDS = ("ISAE_3402", "ISAE_3000", "SOC_1", "SOC_2", "SOC_3", "ISO_27001_
 REPORT_TYPES = ("TYPE_1", "TYPE_2", "NOT_APPLICABLE")
 OPINIONS = ("UNQUALIFIED", "QUALIFIED", "ADVERSE", "DISCLAIMER", "NOT_APPLICABLE")
 EVIDENCE_STATES = ("REGISTERED", "REVIEWED", "SUPPORTS_CONTROL", "INSUFFICIENT")
+OBJECTIVE_CONCLUSIONS = ("MET", "PARTIALLY_MET", "NOT_MET", "INSUFFICIENT_EVIDENCE")
+COMPARISONS = ("AT_LEAST", "AT_MOST")
 STATEMENT_KINDS = ("FACT", "ASSUMPTION", "JUDGEMENT", "UNVERIFIED")
+
+
+# -- control objectives ------------------------------------------------------------------------------------------
+
+class Objective(Audited, Base):
+    """What the controls must achieve, who answers for it, and the provisions it is there to meet. What it says and
+    how it is measured is in its versions. Several controls can serve one objective, and one control several."""
+    __tablename__ = "control_objectives"
+    key: Mapped[str] = mapped_column(String(60), unique=True)         # e.g. "OBJ-BACKUP"
+    title: Mapped[str] = mapped_column(String(300))
+    owner: Mapped[Optional[str]] = mapped_column(String(200))
+    provisions: Mapped[List[Dict[str, Any]]] = mapped_column(default=list)   # [{"framework", "version", "ref"}]
+    control_ids: Mapped[List[str]] = mapped_column(default=list)
+    state: Mapped[str] = mapped_column(String(20), default="ACTIVE")
+    notes: Mapped[Optional[str]] = mapped_column(Text)
+
+
+class ObjectiveVersion(Audited, Base):
+    """What the objective is, and the target it is measured against. Never changed: a new target is a new version."""
+    __tablename__ = "control_objective_versions"
+    __table_args__ = (UniqueConstraint("objective_id", "number"),)
+    objective_id: Mapped[str] = mapped_column(ForeignKey("control_objectives.id"))
+    number: Mapped[int] = mapped_column(Integer)
+    statement: Mapped[str] = mapped_column(Text)                       # what must be achieved
+    measure: Mapped[str] = mapped_column(Text)                         # what is measured, and how
+    comparison: Mapped[str] = mapped_column(String(10))
+    target: Mapped[float] = mapped_column(Float)
+    unit: Mapped[Optional[str]] = mapped_column(String(40))            # e.g. "%", "days"
+    change_reason: Mapped[Optional[str]] = mapped_column(Text)
+
+
+class Measurement(Audited, Base):
+    """What was measured, and the evidence that shows it. Never changed, and no conclusion."""
+    __tablename__ = "objective_measurements"
+    objective_id: Mapped[str] = mapped_column(ForeignKey("control_objectives.id"))
+    version_id: Mapped[str] = mapped_column(ForeignKey("control_objective_versions.id"))
+    value: Mapped[float] = mapped_column(Float)
+    period_start: Mapped[Optional[dt.date]] = mapped_column(Date)
+    period_end: Mapped[Optional[dt.date]] = mapped_column(Date)
+    measured_by: Mapped[str] = mapped_column(String(200))
+    measured_on: Mapped[dt.date] = mapped_column(Date)
+    note: Mapped[Optional[str]] = mapped_column(Text)
+    evidence_ids: Mapped[List[str]] = mapped_column(default=list)
+
+
+class ObjectiveAssessment(Audited, Base):
+    """A person's conclusion on whether the objective is met. Never changed: a reassessment is a new row."""
+    __tablename__ = "objective_assessments"
+    objective_id: Mapped[str] = mapped_column(ForeignKey("control_objectives.id"))
+    version_id: Mapped[str] = mapped_column(ForeignKey("control_objective_versions.id"))
+    conclusion: Mapped[str] = mapped_column(String(30))
+    rationale: Mapped[str] = mapped_column(Text)
+    limitations: Mapped[Optional[str]] = mapped_column(Text)
+    measurement_ids: Mapped[List[str]] = mapped_column(default=list)
+    evidence_ids: Mapped[List[str]] = mapped_column(default=list)
+    assessed_by: Mapped[str] = mapped_column(String(200))
+    assessed_on: Mapped[dt.date] = mapped_column(Date)
+    review_by: Mapped[Optional[dt.date]] = mapped_column(Date)
 
 
 # -- controls -------------------------------------------------------------------------------------------------

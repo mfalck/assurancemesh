@@ -4,6 +4,7 @@ AssuranceMesh's API, /api/v1. Every route says which role it needs; one that doe
 ContractMesh and RiskMesh read what they need with a viewer token:
   GET /api/v1/controls/{id}/status            the latest conclusion per dimension, tests and open findings
   GET /api/v1/controls/status?changed_since=  the same for every control changed since then
+  GET /api/v1/objectives/status               every control objective: its target, last measurement and conclusion
 """
 
 import datetime as dt
@@ -177,6 +178,59 @@ def create_app(am: AssuranceMesh, *, open_without_token: bool = False, allowed_h
         b = dict(body)
         return as_dict(am.assess(control, _pop(b, "dimension"), _pop(b, "conclusion"), _pop(b, "rationale"),
                                  _pop(b, "assessed_by"), **b))
+
+    # -- control objectives ----------------------------------------------------------------------------------
+
+    @v1.get("/objectives")
+    @needs("viewer")
+    def list_objectives(q: Optional[str] = None, framework: Optional[str] = None) -> Any:
+        return as_dict(am.objectives(q, framework))
+
+    @v1.post("/objectives", status_code=201)
+    @needs("editor")
+    def create_objective(body: Dict[str, Any] = Body(...)) -> Any:
+        b = dict(body)
+        return as_dict(am.create_objective(_pop(b, "key"), _pop(b, "title"), _pop(b, "statement"),
+                                           _pop(b, "measure"), _pop(b, "target"), **b))
+
+    @v1.get("/objectives/status")
+    @needs("viewer")
+    def objective_statuses() -> Any:
+        return as_dict(am.objective_statuses())
+
+    @v1.get("/objectives/{objective}")
+    @needs("viewer")
+    def get_objective(objective: str) -> Any:
+        return as_dict(am.objective(objective))
+
+    @v1.get("/objectives/{objective}/status")
+    @needs("viewer")
+    def objective_status(objective: str) -> Any:
+        return as_dict(am.objective_status(objective))
+
+    @v1.patch("/objectives/{objective}")
+    @needs("editor")
+    def update_objective(objective: str, body: Dict[str, Any] = Body(...)) -> Any:
+        return as_dict(am.update_objective(objective, am.caller.reason, **body))
+
+    @v1.post("/objectives/{objective}/versions", status_code=201)
+    @needs("editor")
+    def revise_objective(objective: str, body: Dict[str, Any] = Body(...)) -> Any:
+        b = dict(body)
+        return as_dict(am.revise_objective(objective, _pop(b, "reason"), **b))
+
+    @v1.post("/objectives/{objective}/measurements", status_code=201)
+    @needs("editor")
+    def record_measurement(objective: str, body: Dict[str, Any] = Body(...)) -> Any:
+        b = dict(body)
+        return as_dict(am.record_measurement(objective, _pop(b, "value"), _pop(b, "measured_by"), **b))
+
+    @v1.post("/objectives/{objective}/assessments", status_code=201)
+    @needs("editor")
+    def assess_objective(objective: str, body: Dict[str, Any] = Body(...)) -> Any:
+        b = dict(body)
+        return as_dict(am.assess_objective(objective, _pop(b, "conclusion"), _pop(b, "rationale"),
+                                           _pop(b, "assessed_by"), **b))
 
     # -- findings, reports, evidence ------------------------------------------------------------------------
 

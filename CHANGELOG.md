@@ -4,6 +4,11 @@
 
 ### Added
 
+- Control objectives: from provisions (DORA, NIS2, ISO 27001) to a target that can be measured, with who is responsible, the
+  controls that serve it, measurements with their evidence, and a person's conclusion. Nothing makes an objective met by
+  itself; what later speaks against the conclusion is shown beside it and under *Needs attention*. In the desktop program,
+  over the API (`/objectives`) and with `objective list` and `objective status`. The new tables are made when a database
+  from before is opened.
 - Where a control is in place shows each change of it: what it was and became, why, who and when, also changes made before
   this (`GET /implementations/{id}/changes`). Changing whether it is in place, or since when, needs a reason once it has
   been implemented (over the API: `X-Change-Reason`).

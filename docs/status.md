@@ -15,6 +15,7 @@ As of 25 December 2026. "Done" means that a test shows it. What comes next, for 
 | Periods without proof that a control ran | `test_periods.py` |
 | Findings: closed on evidence, a risk acceptance with who, until when and why | `test_findings_close_with_evidence_and_acceptance_is_recorded_not_made` |
 | Evidence: every review kept, a wrong reference corrected with a reason | `test_evidence_history.py` |
+| Control objectives: a measurable target, measurements, and a conclusion only a person makes | `test_objectives.py` |
 | Controls and findings from Excel | `test_import_controls.py`, `test_import_findings.py` |
 | Assurance reports (ISAE 3402, ISAE 3000, SOC) read from PDF into a draft | `test_import_report.py` |
 | Moving from RiskMesh, and RiskMesh reading it back | `test_import_riskmesh.py`; `test_round_trip.py`, which needs the other programs and is skipped in CI |
@@ -27,7 +28,7 @@ As of 25 December 2026. "Done" means that a test shows it. What comes next, for 
 
 | What | State |
 |---|---|
-| Control objectives with a target and who is responsible | Not built. A control has an objective in words |
+| Measurements of a control objective from another system | Not built: recorded by hand or over the API |
 | Tasks, steps, approval and reminders for findings | Not built. A finding has an owner, a deadline and a state |
 | Evidence for one of several places | Not possible: evidence counts for every place the control is in |
 | References to services and suppliers | Shown in the desktop program, recorded over the API; a report read from PDF gets its supplier in the form |

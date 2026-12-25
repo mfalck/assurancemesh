@@ -1,7 +1,7 @@
 # AssuranceMesh
 
 Is a control designed to do what is needed, is it in place, and does it work over time? AssuranceMesh
-keeps the controls, their implementations, the tests performed, assessments of each of the three
+keeps the control objectives they serve, the controls, their implementations, the tests performed, assessments of each of the three
 questions, findings, assurance reports (ISAE 3402, ISAE 3000, SOC, ISO 27001 certificates, penetration
 tests) and references to evidence.
 
@@ -10,7 +10,7 @@ It is one of three programs that call each other over their APIs, with a shared 
 | Program | Owns |
 |---|---|
 | [ContractMesh](https://github.com/mfalck/contractmesh) | contracts, requirements, compliance, gaps, activities, suppliers, services, customers |
-| **AssuranceMesh** | controls, their implementations, tests, assessments, findings and assurance reports |
+| **AssuranceMesh** | control objectives, controls, their implementations, tests, assessments, findings and assurance reports |
 | [RiskMesh](https://github.com/mfalck/riskmesh) | risks, a control's effect on them, and the calculations |
 | [CoreMesh](https://github.com/mfalck/coremesh) (library) | audit chain, API tokens and roles, HTTP guards, correlation ids |
 
@@ -75,6 +75,8 @@ database as the command line; its address is shown at the bottom left.
 - **Controls:** search and filter, read a control with its history, and record a test, a conclusion, a finding, where it
   is in place, and a new description. Changes of where it is in place are shown, with why. A conclusion that may no
   longer hold is marked, with why.
+- **Control objectives:** what the controls must achieve, from a provision (DORA, NIS2, ISO 27001) to a target that can be
+  measured. See [below](#control-objectives).
 - **Needs attention:** what is late, does not work or must be looked at again. Double-click a row to open it.
 - **Findings:** their state and deadline, why a deadline was changed, the evidence they are closed on, and accepted risks.
 - **Reports and evidence:** register where they are kept, and record what a review found. Every review of evidence is
@@ -183,6 +185,27 @@ The report is stored as not reviewed: what it shows for your controls is conclud
 audit log has its name and SHA-256. The draft holds text from the report: delete it when you are done. A scanned PDF has
 no text and is refused, as is one over 20 MB or 600 pages.
 
+## Control objectives
+
+An objective says what must be achieved, for example that customer systems can be restored in time, and has:
+
+- the **provisions** it is there to meet, each with its framework, version and reference (`DORA:2022/2554:Art. 12`),
+- a **target**: what is measured, and at least or at most how much,
+- who is **responsible**, and the **controls** that serve it. Several controls can serve one objective, and one control
+  several,
+- **measurements** with their period and the evidence that shows them,
+- a person's **conclusion**: met, partly met, not met, or not enough evidence. That it is met, or partly, must rest on
+  measurements or evidence they name.
+
+Nothing decides it for you. A measurement that reaches the target does not make the objective met, and neither do controls
+that work. When something later speaks against the conclusion, it stays and is marked: a measurement off the target, a
+control concluded not to work, a new target, or a review that is overdue. A new target is a new version with a reason;
+measurements and conclusions on the earlier one are kept, and compared with the target they were made on.
+
+A requirement in a contract is mapped to an objective in ContractMesh. Objectives are made in the desktop program or over
+the API (`POST /api/v1/objectives`, and `/versions`, `/measurements` and `/assessments` under one);
+`py -m assurancemesh.cli objective list` shows them.
+
 ## What other programs read
 
 | Route | Gives |
@@ -191,6 +214,7 @@ no text and is refused, as is one over 20 MB or 600 pages.
 | `GET /api/v1/controls/status` | the same for every control, or with `?changed_since=` for those changed since then. ContractMesh reads this |
 | `GET /api/v1/controls`, `/controls/{id}`, `/findings`, `/reports` | the controls with their versions, implementations and tests, the findings and the assurance reports. RiskMesh reads these (`riskmesh sync`) |
 | `GET /api/v1/controls/{id}` | also `missing_periods`, the periods without proof that the control ran, and `evidence_expiring`, its evidence that expires within `?within_days=` (30) |
+| `GET /api/v1/objectives/status` | every control objective: its target, the newest measurement, the conclusion, and what is concluded about its controls. ContractMesh reads this |
 | `GET /api/v1/overview` | what needs attention, with `missing_periods` for each control that has any, and `evidence_expiring` |
 
 The exception rate is the exceptions over the items tested, and is `null` when no items were counted:

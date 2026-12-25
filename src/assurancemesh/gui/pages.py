@@ -1,4 +1,4 @@
-"""The pages: controls, what needs attention, findings, assurance reports and evidence."""
+"""The pages: controls, control objectives, what needs attention, findings, assurance reports and evidence."""
 
 import datetime as dt
 import html
@@ -40,6 +40,7 @@ from .widgets import (
     IMPLEMENTATION_STATE,
     KIND,
     METHOD,
+    OBJECTIVE,
     OPINION,
     REPORT_KIND,
     REPORT_TYPE,
@@ -317,6 +318,7 @@ class ControlsPage(ListPage):
                    (tr("Automated"), tr("Yes") if c.automated else None),
                    (tr("State"), tr(CONTROL_STATE[c.state]) if c.state != "ACTIVE" else None),
                    (tr("References"), ", ".join(dialogs.reference_text(c.framework_refs).splitlines())),
+                   (tr("Serves the objectives"), ", ".join(f"{o.key} {o.title}" for o in d["objectives"])),
                    (tr("Notes"), c.notes)])]
         for name, x in status["dimensions"].items():
             out += [heading(tr(DIMENSION[name])), noted(tr(CONCLUSION[x["conclusion"]]), "#111827")]
@@ -409,6 +411,129 @@ class ControlsPage(ListPage):
 
     def finding(self) -> None:
         self.ask(dialogs.FindingForm(self, self.am, control_id=self.shown["control"].id))
+
+
+# -- control objectives -------------------------------------------------------------------------------------------
+
+class ObjectivesPage(ListPage):
+    def __init__(self, am: AssuranceMesh):
+        self.conclusion = choice(OBJECTIVE, everything=tr("Any conclusion"))
+        self.state = choice({**CONTROL_STATE, "ALL": "Active and retired"}, "ACTIVE")
+        super().__init__(
+            am, tr("Control objectives"), tr("What the controls must achieve, the target it is measured against, and "
+                                             "whether someone has concluded that it is met."),
+            [tr("Number"), tr("Title"), tr("Target"), tr("Last measured"), tr("Conclusion"), tr("Controls"),
+             tr("Responsible")],
+            tr("Search number, title, responsible, provision and control"), [self.conclusion, self.state],
+            (tr("New control objective"), lambda: self.add(dialogs.ObjectiveForm(self, self.am))),
+            [(tr("Assess…"), self.assess), (tr("Record measurement…"), self.measure), (tr("New target…"), self.revise),
+             (tr("Edit…"), self.edit)])
+        self.shown: Dict[str, Any] = {}
+
+    def read(self) -> List[Any]:
+        return sorted(self.am.objective_statuses(), key=lambda x: natural(x["key"]))
+
+    def id_of(self, row: Any) -> str:
+        return str(row["objective"]["id"])
+
+    def words(self, row: Any) -> str:
+        return " ".join([row["objective"]["label"], row["owner"] or "", dialogs.reference_text(row["provisions"]),
+                         *(c["label"] for c in row["controls"])])
+
+    def fits(self, row: Any) -> bool:
+        return (self.state.currentData() in ("ALL", row["state"])
+                and self.conclusion.currentData() in (None, row["conclusion"]))
+
+    @staticmethod
+    def warnings(x: Dict[str, Any]) -> List[str]:
+        """Why the conclusion may no longer hold."""
+        out = []
+        if x["missed_since"]:
+            out.append(tr("off the target since then: {n} measured", n=x["missed_since"]))
+        if x["on_current_version"] is False:
+            out.append(tr("concluded on an earlier target"))
+        if x["overdue_review"]:
+            out.append(tr("to be assessed again"))
+        if x["conclusion"] in ("MET", "PARTIALLY_MET"):
+            out += [tr("{control} was concluded not to be effective", control=c["key"]) for c in x["controls"]
+                    if "INEFFECTIVE" in c["dimensions"].values()]
+        return out
+
+    def cells(self, row: Any) -> List[Tuple[Any, str]]:
+        last, title = row["last_measurement"], row["objective"]["label"][len(row["key"]) + 1:]
+        unit = row["unit"] if last and last["on_current_version"] else None      # an earlier target can have another
+        warned = self.warnings(row)
+        return [(row["key"], ""), (title if row["state"] == "ACTIVE" else f"{title} ({tr('retired')})", ""),
+                (dialogs.target_text(row), ""),
+                (dialogs.amount(last["value"], unit) if last else tr("Not measured"),
+                 "quiet" if last is None else "" if last["reaches_target"] else "warn"),
+                (tr(OBJECTIVE[row["conclusion"]]) + (" · " + tr("look again") if warned else ""),
+                 "warn" if warned else COLOUR[row["conclusion"]]),
+                (", ".join(c["key"] for c in row["controls"]) or tr("None"), "" if row["controls"] else "warn"),
+                (row["owner"], "")]
+
+    def describe(self, row: Any) -> str:
+        d = self.shown = self.am.objective(self.id_of(row))
+        o, x, versions = d["objective"], d["status"], {v.id: v for v in d["versions"]}
+        v = d["versions"][-1]
+        evidence = {e.id: e.title for e in self.am.evidence()}
+        measured = {m.id: f"{period(m) or m.measured_on}: {dialogs.amount(m.value, versions[m.version_id].unit)}"
+                    for m in d["measurements"]}
+
+        def basis(a: Any) -> str:
+            return ", ".join([*(measured[i] for i in a.measurement_ids or []),
+                              *(evidence[i] for i in a.evidence_ids or [] if i in evidence)])
+        out = [title_of(f"{o.key} {o.title}"), heading(tr("What must be achieved, version {n}", n=v.number)),
+               wording(v.statement), listing([
+                   (tr("What is measured"), v.measure), (tr("Target"), dialogs.target_text(v)),
+                   (tr("Responsible"), o.owner),
+                   (tr("Provisions"), ", ".join(dialogs.reference_text(o.provisions).splitlines())),
+                   (tr("State"), tr(CONTROL_STATE[o.state]) if o.state != "ACTIVE" else None),
+                   (tr("Notes"), o.notes)]),
+               heading(tr("Conclusion")), noted(tr(OBJECTIVE[x["conclusion"]]), "#111827")]
+        out += [noted(w[:1].upper() + w[1:], WARN) for w in self.warnings(x)]
+        if d["assessments"]:
+            a = d["assessments"][-1]
+            out += [wording(a.rationale), listing([
+                (tr("Rests on"), basis(a)), (tr("Limitations"), a.limitations),
+                (tr("Assess again by"), a.review_by)]), noted(f"{a.assessed_by}, {a.assessed_on}")]
+        out.append(heading(tr("Controls that serve it")))
+        for c in x["controls"]:
+            said = ", ".join(f"{tr(DIMENSION[n])}: {tr(CONCLUSION[k]).lower()}" for n, k in c["dimensions"].items())
+            retired = f" ({tr('retired')})" if c["state"] != "ACTIVE" else ""
+            out += [noted(c["label"] + retired, "#111827"), noted(said)]
+        if not x["controls"]:
+            out.append(noted(tr("None yet."), WARN))
+        out.append(heading(tr("Measurements")))
+        if not measured:
+            out.append(noted(tr("Not measured")))
+        for m in reversed(d["measurements"]):
+            reached = d["reaches_target"][m.id]
+            against = dialogs.target_text(versions[m.version_id])
+            out += [noted(f"{measured[m.id]} · " + (tr("reaches the target") if reached else tr("off the target"))
+                          + f" ({against})", "#111827" if reached else WARN), wording(m.note),
+                    listing([(tr("Evidence"), ", ".join(evidence.get(i, i) for i in m.evidence_ids or [])
+                              or tr("None"))]), noted(f"{m.measured_by}, {m.measured_on}")]
+        if len(d["assessments"]) > 1 or len(versions) > 1:
+            out.append(heading(tr("Earlier")))
+        out += [noted(f"{a.assessed_on} {tr(OBJECTIVE[a.conclusion])} ({a.assessed_by}): {a.rationale}")
+                for a in reversed(d["assessments"][:-1])]
+        for old, new in reversed(list(zip(d["versions"], d["versions"][1:], strict=False))):
+            out += [noted(tr("Version {n}", n=old.number) + f": {dialogs.target_text(old)}"), wording(old.statement),
+                    noted(tr("Changed because: {reason}", reason=new.change_reason))]
+        return "".join(out)
+
+    def edit(self) -> None:
+        self.ask(dialogs.ObjectiveForm(self, self.am, self.shown["objective"]))
+
+    def revise(self) -> None:
+        self.ask(dialogs.TargetForm(self, self.am, self.shown["objective"], self.shown["versions"][-1]))
+
+    def measure(self) -> None:
+        self.ask(dialogs.MeasurementForm(self, self.am, self.shown["objective"], self.shown["versions"][-1]))
+
+    def assess(self) -> None:
+        self.ask(dialogs.ObjectiveAssessmentForm(self, self.am, self.shown["objective"], self.shown))
 
 
 # -- findings ---------------------------------------------------------------------------------------------------
@@ -655,6 +780,9 @@ class EvidencePage(ListPage):
 ATTENTION: Tuple[Tuple[str, str, str, str, bool], ...] = (
     ("ineffective", "Control that does not work", "control", "", True),
     ("failed_tests_since_assessment", "Test failed after the conclusion", "control", "", True),
+    ("objectives_not_met", "Control objective not met", "objective", "", True),
+    ("objectives_missed_since", "Measured off the target since the conclusion", "objective", "", True),
+    ("objectives_overdue", "Control objective to be assessed again", "objective", "", True),
     ("findings_overdue", "Finding past its deadline", "finding", "due", True),
     ("acceptances_expired", "Accepted risk past its date", "finding", "", True),
     ("reviews_overdue", "Control to be assessed again", "control", "", True),
@@ -665,6 +793,11 @@ ATTENTION: Tuple[Tuple[str, str, str, str, bool], ...] = (
     ("reports_expiring", "Report expires soon", "report", "expires", False),
     ("evidence_expiring", "Evidence expires soon", "evidence", "expires", False),
     ("assessed_on_an_older_version", "Concluded on an earlier description", "control", "", False),
+    ("objectives_control_fails", "Objective said to be met, with a control that does not work", "objective", "",
+     False),
+    ("objectives_on_an_older_version", "Objective concluded on an earlier target", "objective", "", False),
+    ("objectives_without_control", "Control objective without a control", "objective", "", False),
+    ("objectives_not_assessed", "Not concluded whether the objective is met", "objective", "", False),
     ("insufficient_evidence", "Control without enough evidence", "control", "", False),
     ("reports_not_reviewed", "Report not reviewed", "report", "", False),
     ("no_operating_evidence", "Not concluded whether it works", "control", "", False),
@@ -702,6 +835,7 @@ class AttentionPage(Page):
     def refresh(self, *_: Any) -> None:
         def read() -> Tuple[Dict[str, Any], Dict[str, str]]:
             names = {c.id: c.title for c in self.am.controls()}
+            names.update({o.id: o.title for o in self.am.objectives()})
             names.update({f.id: f.title for f in self.am.findings()})
             return self.am.overview(self.within.currentData()), names
         ok, found = guarded(self, read)
@@ -1059,7 +1193,8 @@ class FindingsImportPage(WorkbookPage):
 
 
 PAGES: Tuple[Tuple[str, str, Callable[[AssuranceMesh], Page]], ...] = (
-    ("control", "Controls", ControlsPage), ("attention", "Needs attention", AttentionPage),
+    ("control", "Controls", ControlsPage), ("objective", "Control objectives", ObjectivesPage),
+    ("attention", "Needs attention", AttentionPage),
     ("finding", "Findings", FindingsPage), ("report", "Reports", ReportsPage), ("evidence", "Evidence", EvidencePage),
     ("import", "Controls from Excel", ControlsImportPage),
     ("import_findings", "Findings from Excel", FindingsImportPage))
