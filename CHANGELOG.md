@@ -18,6 +18,8 @@
 
 ### Fixed
 
+- Moving from RiskMesh keeps a control's type. Corrective and directive controls became preventive. **Check the type of
+  controls that were moved before this**: RiskMesh now takes it from here.
 - A control that is in place and lacks proof for no period can be opened in the desktop program again. It showed only an
   error ("zip() argument 2 is longer than argument 1").
 - The test that every API route names its role checked no route with FastAPI 0.165, which keeps included

@@ -22,7 +22,8 @@ def test_a_dry_run_writes_nothing_and_says_what_stays_in_riskmesh(am):  # noqa: 
 def test_the_import_keeps_ids_and_makes_no_assessment(am):  # noqa: F811
     data = import_riskmesh.read_export(str(EXPORT))
     result = import_riskmesh.apply(am, data)
-    assert {c.id for c in am.controls()} == {c["id"] for c in data["controls"]}
+    assert {c.id: c.kind for c in am.controls()} == {c["id"]: c["control_type"] for c in data["controls"]}
+    assert {c.kind for c in am.controls()} == set(models.CONTROL_KINDS)
     for c in am.controls():
         dims = am.status(c.id)["dimensions"]
         assert {v["conclusion"] for v in dims.values()} == {"NOT_ASSESSED"}
