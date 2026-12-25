@@ -154,8 +154,9 @@ def plan(am: AssuranceMesh, data: Dict[str, Any]) -> Dict[str, Any]:
                 out["notes"].append(f"Control {c.get('name') or c['id']}: the reference {str(written)!r} does not name "
                                     "its framework: not moved, and the next sync removes it in RiskMesh.")
         no_version |= {r["framework"] for r in refs if r["version"] == NOT_STATED}
+        kind = (c.get("control_type") or "").upper()
         fields = {"key": _key("RM", c.get("name") or c["id"][:8], taken), "title": c.get("name") or c["id"],
-                  "kind": "DETECTIVE" if (c.get("control_type") or "").upper() == "DETECTIVE" else "PREVENTIVE",
+                  "kind": kind if kind in models.CONTROL_KINDS else "PREVENTIVE",
                   "owner": _person(data, c.get("owner_id")), "framework_refs": refs,
                   "description": c.get("description") or NO_DESCRIPTION,
                   "implementation": IMPLEMENTATION.get(c.get("implementation_status") or "", "PLANNED")}
