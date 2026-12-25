@@ -261,6 +261,41 @@ def create_app(am: AssuranceMesh, *, open_without_token: bool = False, allowed_h
         b = dict(body)
         return as_dict(am.set_finding_state(finding_id, _pop(b, "state"), **b))
 
+    @v1.get("/tasks")
+    @needs("viewer")
+    def list_tasks(finding: Optional[str] = None, owner: Optional[str] = None,
+                   within_days: Optional[int] = None) -> Any:
+        return as_dict(am.tasks(finding, owner, within_days))
+
+    @v1.post("/findings/{finding_id}/tasks", status_code=201)
+    @needs("editor")
+    def create_task(finding_id: str, body: Dict[str, Any] = Body(...)) -> Any:
+        b = dict(body)
+        return as_dict(am.create_task(finding_id, _pop(b, "what"), **b))
+
+    @v1.patch("/tasks/{task_id}")
+    @needs("editor")
+    def update_task(task_id: str, body: Dict[str, Any] = Body(...)) -> Any:
+        return as_dict(am.update_task(task_id, am.caller.reason, **body))
+
+    @v1.post("/tasks/{task_id}/state")
+    @needs("editor")
+    def set_task_state(task_id: str, body: Dict[str, Any] = Body(...)) -> Any:
+        b = dict(body)
+        return as_dict(am.set_task_state(task_id, _pop(b, "state"), **b))
+
+    @v1.post("/tasks/{task_id}/done")
+    @needs("editor")
+    def report_task(task_id: str, body: Dict[str, Any] = Body(...)) -> Any:
+        b = dict(body)
+        return as_dict(am.report_task(task_id, _pop(b, "done_by"), _pop(b, "outcome"), **b))
+
+    @v1.post("/tasks/{task_id}/decisions")
+    @needs("editor")
+    def decide_task(task_id: str, body: Dict[str, Any] = Body(...)) -> Any:
+        b = dict(body)
+        return as_dict(am.decide_task(task_id, _pop(b, "version"), _pop(b, "decision"), _pop(b, "decided_by"), **b))
+
     @v1.get("/reports")
     @needs("viewer")
     def list_reports() -> Any:

@@ -29,6 +29,8 @@ from .widgets import (
     SEVERITY,
     SOURCE,
     STATEMENT,
+    TASK_DECISION,
+    TASK_STATE,
     Form,
     Ticks,
     button,
@@ -515,6 +517,103 @@ class FindingStateForm(Form):
                           "kind": self.kind.currentData(), "scope": (self.finding.acceptance or {}).get("scope")}
         return self.am.set_finding_state(self.finding.id, self.state.currentData(), words_of(self.reason),
                                          self.evidence.ticked(), acceptance)
+
+
+class TaskForm(Form):
+    """What is to be done about a finding, by whom and when."""
+
+    def __init__(self, parent: Optional[QWidget], am: AssuranceMesh, task: Any = None,
+                 finding_id: Optional[str] = None):
+        x = self.task = task
+        t = x["task"] if x else None
+        super().__init__(parent, tr("Edit {key}", key=x["key"]) if x else tr("New task"), tr(
+            "If a task that was done gets another wording, it must be done and approved again."))
+        self.am = am
+        if x is None:
+            self.finding = QComboBox()
+            for f in sorted(am.findings(), key=lambda f: natural(f.key)):
+                if f.state not in ("VERIFIED", "CLOSED"):
+                    self.finding.addItem(f"{f.key} {f.title}", f.id)
+            self.finding.setCurrentIndex(max(0, self.finding.findData(finding_id)))
+            self.form.addRow(tr("Finding"), self.finding)
+        self.what = self.words(tr("What is to be done"), t.what if t else None)
+        self.owner = self.line(tr("Responsible"), t.owner if t else None)
+        self.due = self.line(tr("Deadline"), t.due if t else None, tr("a date, e.g. 2026-03-31"))
+        if t is not None:
+            self.reason = self.line(tr("Why it changed"), None,
+                                    tr("needed when the deadline, or a task that was done, is changed"))
+
+    def save(self) -> Any:
+        fields: Dict[str, Any] = {"what": words_of(self.what) or "", "owner": words_of(self.owner),
+                  "due": day_of(self.due, tr("Deadline"))}
+        if self.task is None:
+            if self.finding.currentData() is None:
+                raise ValueError(tr("A task belongs to a finding that is not finished. There is none."))
+            return self.am.create_task(self.finding.currentData(), **fields)
+        t = self.task["task"]
+        new = changed(t, fields)
+        return self.am.update_task(t.id, words_of(self.reason), **new) if new else t
+
+
+class TaskStateForm(Form):
+    def __init__(self, parent: Optional[QWidget], am: AssuranceMesh, task: Dict[str, Any], control_id: Optional[str]):
+        t = self.task = task["task"]
+        super().__init__(parent, tr("State of {key}", key=task["key"]), tr(
+            "Done says who did it, and what was done. Someone else then approves it."))
+        self.am, self.control_id = am, control_id
+        states = {k: TASK_STATE[k] for k in ("OPEN", "IN_PROGRESS", "DONE", "CANCELLED")}
+        self.state = self.pick(tr("State"), states, "DONE" if t.state in ("OPEN", "IN_PROGRESS") else "IN_PROGRESS")
+        self.reason = self.line(tr("Why"), None, tr("needed when it is cancelled, or was done"))
+        self.done_by = self.line(tr("Done by"), t.owner or me(am))
+        self.done_on = self.line(tr("Done on"), None, tr("empty for today"))
+        self.outcome = self.words(tr("What was done"), t.outcome if t.state != "CANCELLED" else None)
+        self.evidence = Ticks()
+        self.form.addRow(tr("Evidence"), self.evidence)
+        self.more = button(tr("Register evidence…"), self.register)
+        self.form.addRow("", self.more)
+        offer_evidence(am, self.evidence, control_id)
+        self.state.currentIndexChanged.connect(self.show_fields)
+        self.show_fields()
+
+    def show_fields(self, *_: Any) -> None:
+        done = self.state.currentData() == "DONE"
+        self.form.setRowVisible(self.reason, not done)
+        for field in (self.done_by, self.done_on, self.outcome, self.evidence, self.more):
+            self.form.setRowVisible(field, done)
+
+    def register(self) -> None:
+        form = EvidenceForm(self, self.am, [self.control_id] if self.control_id else [])
+        if form.exec():
+            self.evidence.offer(form.result_value.title, form.result_value.id, ticked=True)
+
+    def save(self) -> Any:
+        if self.state.currentData() != "DONE":
+            return self.am.set_task_state(self.task.id, self.state.currentData(), words_of(self.reason))
+        return self.am.report_task(self.task.id, words_of(self.done_by) or "", words_of(self.outcome) or "",
+                                   self.evidence.ticked(), day_of(self.done_on, tr("Done on")))
+
+
+class TaskDecisionForm(Form):
+    def __init__(self, parent: Optional[QWidget], am: AssuranceMesh, task: Dict[str, Any]):
+        t = self.task = task["task"]
+        super().__init__(parent, tr("Approve {key}, version {n}", key=task["key"], n=t.version), tr(
+            "Someone else than the one who did it approves it. It does not change the finding, nor any conclusion "
+            "about the control."))
+        self.am = am
+        titles = {e.id: e.title for e in am.evidence()}
+        shown = ", ".join(titles.get(i, i) for i in t.evidence_ids or []) or tr("None: nothing shows that it was done")
+        for name, text in ((tr("What is to be done"), t.what), (tr("What was done"), t.outcome),
+                           (tr("Done by"), t.done_by), (tr("Evidence"), shown)):
+            self.form.addRow(name, label(text or ""))
+        self.decision = self.pick(tr("Decision"), TASK_DECISION, None, tr("Not decided"))
+        self.by = self.line(tr("Decided by"), me(am))
+        self.comment = self.words(tr("Comment"), None, tr("needed when it is sent back"), 60)
+
+    def save(self) -> Any:
+        if self.decision.currentData() is None:
+            raise ValueError(tr("Choose whether it is approved or sent back."))
+        return self.am.decide_task(self.task.id, self.task.version, self.decision.currentData(),
+                                   words_of(self.by) or "", words_of(self.comment))
 
 
 def control_ticks(am: AssuranceMesh, ticked: Iterable[str]) -> Ticks:

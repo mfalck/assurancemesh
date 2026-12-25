@@ -48,6 +48,8 @@ from .widgets import (
     SEVERITY,
     SOURCE,
     STATEMENT,
+    TASK_DECISION,
+    TASK_STATE,
     Table,
     button,
     choice,
@@ -549,7 +551,7 @@ class FindingsPage(ListPage):
             tr("Search number, title, control and owner"), [self.state, self.severity],
             (tr("New finding"), lambda: self.add(dialogs.FindingForm(self, self.am))),
             [(tr("Change state…"), self.set_state), (tr("Edit…"), self.edit),
-             (tr("Open the control"), self.open_control)])
+             (tr("Open the control"), self.open_control), (tr("New task…"), self.add_task)])
 
     def read(self) -> List[Any]:
         self.controls = {c.id: c for c in self.am.controls()}
@@ -588,6 +590,13 @@ class FindingsPage(ListPage):
                 (tr("Accepted by whom"), tr(ACCEPTANCE.get(a.get("kind", ""), ""))),
                 (tr("Decided by"), a.get("decided_by")),
                 (tr("Decided on"), a.get("decided_on")), (tr("Accepted until"), a.get("until"))])]
+        tasks = self.am.tasks(f.id)
+        if tasks:
+            out.append(heading(tr("Tasks")))
+        for x in tasks:
+            t = x["task"]
+            out += [wording(f"{t.number}. {t.what}"), noted(" · ".join(
+                str(v) for v in (tr(TASK_STATE[t.state]), t.owner, t.due) if v), WARN if x["overdue"] else "#64748b")]
         moved = self.am.deadline_changes(f.id)
         if moved:
             out.append(heading(tr("Deadline changed")))
@@ -603,6 +612,10 @@ class FindingsPage(ListPage):
         if f is not None:
             self.buttons[1].setEnabled(f.state != "CLOSED")
             self.buttons[2].setEnabled(f.control_id is not None)
+            self.buttons[3].setEnabled(f.state not in DONE)
+
+    def add_task(self) -> None:
+        self.ask(dialogs.TaskForm(self, self.am, finding_id=self.chosen().id))
 
     def set_state(self) -> None:
         self.ask(dialogs.FindingStateForm(self, self.am, self.chosen()))
@@ -612,6 +625,90 @@ class FindingsPage(ListPage):
 
     def open_control(self) -> None:
         self.open_item.emit("control", self.chosen().control_id)
+
+
+# -- tasks ------------------------------------------------------------------------------------------------------
+
+class TasksPage(ListPage):
+    """The tasks of all findings: what is late, and what waits for someone's approval."""
+
+    def __init__(self, am: AssuranceMesh):
+        self.state = choice({"OPEN_ALL": "Not finished", **TASK_STATE, "ALL": "All states"}, "OPEN_ALL")
+        self.findings: Dict[str, Any] = {}
+        self.evidence: Dict[str, str] = {}
+        super().__init__(
+            am, tr("Tasks"), tr(
+                "What is to be done about the findings. Someone else than the one who did it approves it."),
+            [tr("Number"), tr("What is to be done"), tr("State"), tr("Deadline"), tr("Responsible")],
+            tr("Search number, wording, finding and responsible"), [self.state],
+            (tr("New task"), lambda: self.add(dialogs.TaskForm(self, self.am))),
+            [(tr("Change state…"), self.set_state), (tr("Approve…"), self.decide), (tr("Edit…"), self.edit),
+             (tr("Open the finding"), self.open_finding)])
+
+    def read(self) -> List[Any]:
+        self.findings = {f.id: f for f in self.am.findings()}
+        self.evidence = {e.id: e.title for e in self.am.evidence()}
+        return sorted(self.am.tasks(), key=lambda x: natural(x["key"]))
+
+    def id_of(self, row: Any) -> str:
+        return str(row["task"].id)
+
+    def words(self, row: Any) -> str:
+        return f"{row['key']} {row['task'].what} {row['finding']['title']} {row['task'].owner or ''}"
+
+    def fits(self, row: Any) -> bool:
+        wanted, state = self.state.currentData(), row["task"].state
+        return wanted in ("ALL", state) or (wanted == "OPEN_ALL" and state not in ("APPROVED", "CANCELLED"))
+
+    def cells(self, row: Any) -> List[Tuple[Any, str]]:
+        t = row["task"]
+        return [(row["key"], ""), (" ".join(t.what.split()), ""), (tr(TASK_STATE[t.state]), COLOUR.get(t.state, "")),
+                (t.due, "bad" if row["overdue"] else ""), (t.owner, "")]
+
+    def names(self, ids: Any) -> str:
+        return ", ".join(self.evidence.get(i, i) for i in ids or [])
+
+    def describe(self, row: Any) -> str:
+        t, f = row["task"], row["finding"]
+        out = [title_of(row["key"]), wording(t.what), listing([
+            (tr("Finding"), f"{f['key']} {f['title']}"), (tr("State"), tr(TASK_STATE[t.state])),
+            (tr("Responsible"), t.owner), (tr("Deadline"), t.due), (tr("Version"), t.version),
+            (tr("Done by"), t.done_by), (tr("Done on"), t.done_on), (tr("Evidence"), self.names(t.evidence_ids))])]
+        if t.outcome:
+            out += [heading(tr("Why it was cancelled") if t.state == "CANCELLED" else tr("What was done")),
+                    wording(t.outcome)]
+        for d in reversed(row["decisions"]):
+            out += [heading(tr("{decision}: version {n}", decision=tr(TASK_DECISION[d.decision]), n=d.version)),
+                    noted(f"{d.decided_by}, {d.decided_on}"), wording(d.comment)]
+            if d.version != t.version:
+                out += [noted(tr("It said then:")), wording(d.what), wording(d.outcome),
+                        wording(self.names(d.evidence_ids))]
+        return "".join(out)
+
+    def show_chosen(self) -> None:
+        super().show_chosen()
+        x = self.chosen()
+        if x is not None:
+            takes = self.findings[x["finding"]["id"]].state not in DONE
+            state = x["task"].state
+            for b, on in zip(self.buttons, (takes, takes and state == "DONE", takes and state != "CANCELLED", True),
+                             strict=True):
+                b.setEnabled(on)
+            for b in self.buttons[:3]:
+                b.setToolTip("" if takes else tr("The finding is verified or closed; reopen it to change its tasks."))
+
+    def set_state(self) -> None:
+        x = self.chosen()
+        self.ask(dialogs.TaskStateForm(self, self.am, x, self.findings[x["finding"]["id"]].control_id))
+
+    def decide(self) -> None:
+        self.ask(dialogs.TaskDecisionForm(self, self.am, self.chosen()))
+
+    def edit(self) -> None:
+        self.ask(dialogs.TaskForm(self, self.am, self.chosen()))
+
+    def open_finding(self) -> None:
+        self.open_item.emit("finding", self.chosen()["finding"]["id"])
 
 
 # -- reports and evidence ----------------------------------------------------------------------------------------
@@ -784,10 +881,14 @@ ATTENTION: Tuple[Tuple[str, str, str, str, bool], ...] = (
     ("objectives_missed_since", "Measured off the target since the conclusion", "objective", "", True),
     ("objectives_overdue", "Control objective to be assessed again", "objective", "", True),
     ("findings_overdue", "Finding past its deadline", "finding", "due", True),
+    ("tasks_overdue", "Task past its deadline", "task", "due", True),
     ("acceptances_expired", "Accepted risk past its date", "finding", "", True),
     ("reviews_overdue", "Control to be assessed again", "control", "", True),
     ("reports_expired", "Report expired", "report", "expires", True),
     ("evidence_expired", "Evidence expired", "evidence", "", True),
+    ("tasks_to_approve", "Task done, waiting for approval", "task", "due", False),
+    ("tasks_soon", "Task due soon", "task", "due", False),
+    ("findings_soon", "Finding due soon", "finding", "due", False),
     ("missing_periods", "Period without proof", "control", "lacks", False),
     ("evidence_corrected", "Evidence corrected after its review", "evidence", "", False),
     ("reports_expiring", "Report expires soon", "report", "expires", False),
@@ -875,7 +976,8 @@ class AttentionPage(Page):
         entry = self._entry()
         date = entry[3] if entry else ""
         rows = sorted(self.board.get(entry[0], []) if entry else [],
-                      key=lambda x: (str(x[date]) if date else "", natural(x.get("key") or x.get("title") or "")))
+                      key=lambda x: (str(x[date] or "9999") if date else "",
+                                     natural(x.get("key") or x.get("title") or "")))
         self.items.fill([[x.get("key"), x.get("title") or self.names.get(x["id"]), x.get(date) if date else None]
                          for x in rows], [x["id"] for x in rows])
 
@@ -1195,6 +1297,7 @@ class FindingsImportPage(WorkbookPage):
 PAGES: Tuple[Tuple[str, str, Callable[[AssuranceMesh], Page]], ...] = (
     ("control", "Controls", ControlsPage), ("objective", "Control objectives", ObjectivesPage),
     ("attention", "Needs attention", AttentionPage),
-    ("finding", "Findings", FindingsPage), ("report", "Reports", ReportsPage), ("evidence", "Evidence", EvidencePage),
+    ("finding", "Findings", FindingsPage), ("task", "Tasks", TasksPage),
+    ("report", "Reports", ReportsPage), ("evidence", "Evidence", EvidencePage),
     ("import", "Controls from Excel", ControlsImportPage),
     ("import_findings", "Findings from Excel", FindingsImportPage))

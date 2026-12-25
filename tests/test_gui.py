@@ -31,7 +31,7 @@ from assurancemesh import (  # noqa: E402
 from assurancemesh.gui import dialogs, i18n, pages, widgets  # noqa: E402
 from assurancemesh.gui.app import MainWindow  # noqa: E402
 
-CONTROLS, OBJECTIVES, ATTENTION, FINDINGS, REPORTS, EVIDENCE, IMPORT, IMPORT_FINDINGS = range(8)
+CONTROLS, OBJECTIVES, ATTENTION, FINDINGS, TASKS, REPORTS, EVIDENCE, IMPORT, IMPORT_FINDINGS = range(9)
 OE = "OPERATING_EFFECTIVENESS"
 
 
@@ -94,6 +94,7 @@ NAMES = {"CONCLUSION": models.CONCLUSIONS, "DIMENSION": models.DIMENSIONS, "KIND
          "REPORT_TYPE": models.REPORT_TYPES, "OPINION": models.OPINIONS,
          "EVIDENCE": (*models.EVIDENCE_STATES, "EXPIRED"), "STATEMENT": models.STATEMENT_KINDS,
          "OBJECTIVE": ("NOT_ASSESSED", *models.OBJECTIVE_CONCLUSIONS), "COMPARISON": models.COMPARISONS,
+         "TASK_STATE": models.TASK_STATES, "TASK_DECISION": models.TASK_DECISIONS,
          "ACCEPTANCE": ("INTERNAL", "CUSTOMER", "REGULATORY")}
 
 
@@ -282,6 +283,62 @@ def test_a_new_deadline_needs_a_reason_and_shows_it(window, am, control, said): 
     text = shown(window, FINDINGS, f.id)
     assert "Deadline changed" in text and "2026-03-31 → 2026-06-30" in text and "Waits for new storage" in text
     assert fill(dialogs.FindingForm(page, am, am.findings()[0]), severity="HIGH").severity == "HIGH" and said == []
+
+
+def test_a_task_from_new_to_approved(window, am, control, said):  # noqa: F811
+    findings, page = window.pages[FINDINGS], window.pages[TASKS]
+    f = am.create_finding("F-1", "Not restored", control_id=control.id)
+    e = am.register_evidence("Restore log", "Case 7", control_ids=[control.id])
+    shown(window, FINDINGS, f.id)
+    assert findings.buttons[3].isEnabled()
+    t = fill(dialogs.TaskForm(findings, am, finding_id=f.id), what="Test the restore", owner="IT", due="1.2.2020")
+    assert (t.finding_id, t.number, t.due) == (f.id, 1, dt.date(2020, 2, 1))
+    assert "1. Test the restore" in shown(window, FINDINGS, f.id)
+
+    row = lambda: am.tasks()[0]  # noqa: E731
+    shown(window, TASKS, t.id)
+    assert [b.isEnabled() for b in page.buttons] == [True, False, True, True] and cells(page.table, 0) == ["F-1/1"]
+    form = dialogs.TaskStateForm(page, am, row(), control.id)
+    assert not form.form.isRowVisible(form.reason) and form.done_by.text() == "IT"
+    assert fill(form) is None and "Say what was done" in said.pop()
+    tick(form.evidence, e.id)
+    assert fill(form, outcome="Restored in 3 hours").state == "DONE"
+    shown(window, TASKS, t.id)
+    assert page.buttons[1].isEnabled()
+    form = dialogs.TaskDecisionForm(page, am, row())
+    assert fill(form) is None and "Choose whether" in said.pop()       # nothing is decided beforehand
+    assert fill(form, decision="APPROVED", by=" it ") is None and "Nobody approves their own work" in said.pop()
+    assert fill(form, decision="SENT_BACK", by="CISO") is None and "Say why it is sent back" in said.pop()
+    assert fill(form, decision="APPROVED").state == "APPROVED"
+    text = shown(window, TASKS, t.id)
+    assert "Approved: version 2" in text and "CISO" in text and "It said then" not in text and "Restore log" in text
+
+    form = dialogs.TaskForm(page, am, row())
+    assert fill(form, what="Test every restore") is None and "Say why" in said.pop()
+    assert fill(form, reason="One is not enough").state == "IN_PROGRESS"
+    text = shown(window, TASKS, t.id)
+    assert "It said then" in text and "Test the restore" in text
+    form = dialogs.TaskStateForm(page, am, row(), None)
+    assert fill(form, state="CANCELLED") is None and "Say why" in said.pop()
+    assert fill(form, reason="Moved to F-2").state == "CANCELLED"
+    assert "Why it was cancelled" in shown(window, TASKS, t.id)
+    page.open_finding()
+    assert findings.chosen().id == f.id and said == []
+
+
+def test_late_and_unapproved_tasks_need_attention(window, am, control, said):  # noqa: F811
+    f = am.create_finding("F-1", "Not restored")
+    late = am.create_task(f.id, "Test the restore", due="2020-01-01")
+    done = am.create_task(f.id, "Write it down")
+    am.report_task(done.id, "IT", "Written")
+    page = window.pages[ATTENTION]
+    window.nav.setCurrentRow(ATTENTION)
+    assert {"Task past its deadline", "Task done, waiting for approval"} <= set(cells(page.kinds, 0))
+    page.kinds.choose("tasks_overdue")
+    assert [cells(page.items, i) for i in range(3)] == [["F-1/1"], ["Test the restore"], ["2020-01-01"]]
+    page.items.choose(late.id)
+    page.open_chosen()
+    assert window.pages[TASKS].chosen()["task"].id == late.id and said == []
 
 
 # -- reports and evidence -------------------------------------------------------------------------------------

@@ -10,7 +10,7 @@ It is one of three programs that call each other over their APIs, with a shared 
 | Program | Owns |
 |---|---|
 | [ContractMesh](https://github.com/mfalck/contractmesh) | contracts, requirements, compliance, gaps, activities, suppliers, services, customers |
-| **AssuranceMesh** | control objectives, controls, their implementations, tests, assessments, findings and assurance reports |
+| **AssuranceMesh** | control objectives, controls, their implementations, tests, assessments, findings with their tasks, and assurance reports |
 | [RiskMesh](https://github.com/mfalck/riskmesh) | risks, a control's effect on them, and the calculations |
 | [CoreMesh](https://github.com/mfalck/coremesh) (library) | audit chain, API tokens and roles, HTTP guards, correlation ids |
 
@@ -79,6 +79,7 @@ database as the command line; its address is shown at the bottom left.
   measured. See [below](#control-objectives).
 - **Needs attention:** what is late, does not work or must be looked at again. Double-click a row to open it.
 - **Findings:** their state and deadline, why a deadline was changed, the evidence they are closed on, and accepted risks.
+- **Tasks:** the steps that remedy the findings, what is late, and what waits for approval. See [below](#tasks).
 - **Reports and evidence:** register where they are kept, and record what a review found. Every review of evidence is
   kept, with who made it, when, and what it looked at. "Correct…" is for a reference that was registered wrongly: what it
   was is kept too, and a review of something else than what is now registered is marked, until someone reviews it again.
@@ -205,6 +206,30 @@ measurements and conclusions on the earlier one are kept, and compared with the 
 A requirement in a contract is mapped to an objective in ContractMesh. Objectives are made in the desktop program or over
 the API (`POST /api/v1/objectives`, and `/versions`, `/measurements` and `/assessments` under one);
 `py -m assurancemesh.cli objective list` shows them.
+
+## Tasks
+
+A finding is remedied in numbered steps (`F-01/1`, `F-01/2`), each with who is responsible and a deadline.
+
+- Whoever did a task reports it done: who, when, what was done, and the evidence. **Someone else approves it**, or sends it
+  back with a reason. The name that did it is refused, and with a login also the account that reported it. Without a login
+  it rests on the names people type. Someone with two accounts, or an application that acts for several people with one
+  token, is not something the program can see through.
+- An approval is of one version. What the task said, its outcome and its evidence are kept with it. If the wording changes
+  afterwards, the task must be done and approved again; if the evidence changes, approved again.
+- Approved tasks change nothing else: the finding stays open until someone closes it on evidence, and the conclusions on the
+  control stay as they were. A finding cannot be verified or closed while a task is neither approved nor cancelled.
+- Moving a deadline and cancelling a task need a reason.
+
+*Needs attention* shows the tasks that are late, due soon or waiting for approval. The program sends no messages. This
+lists the same, for one person if you like, and can be run each morning with the Task Scheduler or cron:
+
+```powershell
+py -m assurancemesh.cli task list --days 14 --owner "Ida Holm"
+```
+
+Over the API: `GET /api/v1/tasks` (`finding`, `owner`, `within_days`), `POST /api/v1/findings/{id}/tasks`, and `/state`,
+`/done` and `/decisions` under `/api/v1/tasks/{id}`. A decision names the version that was read, and an older one is refused.
 
 ## What other programs read
 
