@@ -17,6 +17,7 @@ import datetime as dt
 from typing import Any, ClassVar, Dict, List, Optional
 
 from coremesh import sql as audit_sql
+from coremesh.sso import SessionColumns
 from sqlalchemy import JSON, Boolean, Date, ForeignKey, Integer, MetaData, String, Text, UniqueConstraint
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -243,15 +244,9 @@ class ApiToken(Audited, Base):
     revoked: Mapped[bool] = mapped_column(Boolean, default=False)
 
 
-class SsoSession(Audited, Base):
-    """A sign-in with the identity provider: the person, the role their claims gave, and until when."""
+class SsoSession(Audited, SessionColumns, Base):
+    """A sign-in with the identity provider: the person, the role their claims gave, and until when (coremesh.sso)."""
     __tablename__ = "sso_sessions"
-    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
-    external_id: Mapped[str] = mapped_column(String(400))                 # issuer|subject: the same in every Mesh app
-    username: Mapped[str] = mapped_column(String(200))
-    role: Mapped[str] = mapped_column(String(20))
-    expires: Mapped[dt.datetime] = mapped_column()
-    revoked: Mapped[bool] = mapped_column(Boolean, default=False)
 
 
 SECRET_FIELDS = ("token_hash",)

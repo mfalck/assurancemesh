@@ -196,8 +196,11 @@ def test_every_route_has_a_role_and_tokens_decide(am, tokens):
     r = client.post("/api/v1/controls", json=body, headers={"Authorization": f"Bearer {tokens['editor']}",
                                                             "X-On-Behalf-Of": "ann@contractmesh"})
     assert r.status_code == 201
-    refused = [e for e in am.audit_log(entity_type="request")]
+    refused = [e for e in am.audit_log(entity_type="request") if e["action"] == "REFUSED"]
     assert [e["changes"]["why"] for e in refused] == ["no valid token", "refused: needs editor, the caller is viewer"]
+    signed_in = [e for e in am.audit_log(entity_type="request") if e["action"] == "SIGN_IN"]
+    assert [(e["actor"], e["changes"]["how"], e["changes"]["address"]) for e in signed_in] == [
+        ("token:viewer-app", "API token", "testclient"), ("token:editor-app", "API token", "testclient")]
     assert am.audit_log(entity_type="Control")[0]["on_behalf_of"] == "ann@contractmesh"
 
 

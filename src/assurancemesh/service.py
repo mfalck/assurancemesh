@@ -15,6 +15,7 @@ from coremesh import sql as audit_sql
 from coremesh.authorization import Roles, new_token, token_hash
 from coremesh.caller import Caller
 from coremesh.errors import AuthenticationError, ConflictError, NotFoundError, PermissionDenied, ValidationError
+from coremesh.sso import SessionStore
 from coremesh.values import date_of, one_of, ref
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -51,6 +52,7 @@ class AssuranceMesh:
 
     def __init__(self, sessions: Any, actor: str = ""):
         self.sessions = sessions
+        self.sso_sessions = SessionStore(sessions, models.SsoSession, ROLES, SESSION_PREFIX)
         self.local_actor = actor or "local"
         self._own = Caller(actor=self.local_actor)
 
@@ -704,12 +706,10 @@ class AssuranceMesh:
         self.record_event("RESTORE", "database", None, {"audit_entries": out["audit_entries"]})
         with self.write("Restored from a backup") as s:
             valid = list(s.scalars(select(models.ApiToken).where(models.ApiToken.revoked.is_(False))))
-            sessions = list(s.scalars(select(models.SsoSession).where(models.SsoSession.revoked.is_(False))))
             for t in valid:
                 t.revoked = True
-            for session in sessions:
-                session.revoked = True
-        return {**out, "tokens_revoked": len(valid), "sessions_ended": len(sessions)}
+            ended = self.sso_sessions.end_all(s)
+        return {**out, "tokens_revoked": len(valid), "sessions_ended": ended}
 
     # -- tokens and the audit log ---------------------------------------------------------------------------
 
@@ -746,31 +746,15 @@ class AssuranceMesh:
         """A session for someone the identity provider signed in; the token is shown once. Needs no role:
         the sign-in itself decided it."""
         one_of(role, ROLES.names, "The role")
-        token = new_token(SESSION_PREFIX)
-        expires = audit_sql.now() + dt.timedelta(hours=hours)
-        with self.sessions() as s, s.begin():
-            s.info.update(self.caller.audit_info(), actor=username, actor_id=external_id, reason="Signed in")
-            self._new(s, models.SsoSession(token_hash=token_hash(token), external_id=external_id[:400],
-                                           username=username[:200], role=role, expires=expires))
-        return {"token": token, "expires": expires.isoformat(), "role": role, "user": username}
+        return self.sso_sessions.start(self.caller, external_id, username, role, hours)
 
     def end_session(self, token: str) -> None:
-        with self.sessions() as s, s.begin():
-            s.info.update(self.caller.audit_info(), reason="Signed out")
-            row = s.scalar(select(models.SsoSession).where(models.SsoSession.token_hash == token_hash(token)))
-            if row is None:
-                raise NotFoundError("That is not a session token.")
-            row.revoked = True
+        self.sso_sessions.end(self.caller, token)
 
     def resolve_bearer(self, token: str) -> Caller:
         """Who a bearer token is: an API token (token:<name>) or a person's session (their name and issuer|subject)."""
-        if (token or "").startswith(SESSION_PREFIX):
-            with self.read() as s:
-                row = s.scalar(select(models.SsoSession).where(models.SsoSession.token_hash == token_hash(token)))
-                expires = audit_sql.aware(row.expires) if row is not None else None
-                if row is None or row.revoked or expires is None or expires < audit_sql.now():
-                    raise AuthenticationError("The session is not valid; sign in again.")
-                return Caller(actor=row.username, actor_id=row.external_id, role=row.role)
+        if self.sso_sessions.is_session(token):
+            return self.sso_sessions.resolve(token)
         record = self.resolve_token(token)
         return Caller(actor=f"token:{record.name}", actor_id=record.id, role=record.role)
 
