@@ -60,6 +60,9 @@ from .widgets import (
 
 DONE = ("VERIFIED", "CLOSED")                 # a finding that is no longer open
 WARN = "#b45309"
+PLACED = {"scope": "Where", "service": "Service", "supplier": "Supplier", "environment": "Environment",
+          "function": "Function", "description": "How", "owner": "Owner", "operator": "Performed by",
+          "assessor": "Assessed by", "state": "State", "implemented_on": "Implemented on"}
 
 
 class Page(QWidget):
@@ -293,6 +296,14 @@ class ControlsPage(ListPage):
             out.append(tr("to be assessed again"))
         return out
 
+    @staticmethod
+    def placed(name: str, value: Any) -> str:
+        if name == "state" and value:
+            value = tr(IMPLEMENTATION_STATE[value])
+        elif isinstance(value, dict):
+            value = value.get("label") or value.get("id")
+        return str(value or tr("nothing"))
+
     def describe(self, row: Any) -> str:
         d = self.shown = self.am.control(row["control"].id)
         c, v, status = d["control"], d["versions"][-1], row["status"]
@@ -326,6 +337,12 @@ class ControlsPage(ListPage):
                 (tr("Implemented on"), i.implemented_on), (tr("Environment"), i.environment),
                 (tr("Function"), i.function), (tr("Service"), (i.service or {}).get("label")),
                 (tr("Supplier"), (i.supplier or {}).get("label")), *people, (tr("How"), i.description)])]
+            if d["implementation_changes"][i.id]:
+                out.append(noted(tr("Changes, newest first"), "#111827"))
+            for x in reversed(d["implementation_changes"][i.id]):
+                out += [listing([(tr(PLACED[name]), f"{self.placed(name, old)} → {self.placed(name, new)}")
+                                 for name, (old, new) in x["changes"].items()]),
+                        wording(x["reason"]), noted(f"{x['by']}, {x['on']}")]
         out += self.proof(d)
         if d["tests"]:
             out.append(heading(tr("Tests")))

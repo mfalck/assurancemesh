@@ -107,7 +107,7 @@ def test_a_control_without_a_fixed_frequency_has_no_periods(am, make, frequency)
 
 def test_a_retired_control_or_one_not_in_place_has_no_periods(am, make):  # noqa: F811
     c, i = make("MONTHLY")
-    am.update_implementation(i.id, state="IN_PROGRESS")
+    am.update_implementation(i.id, "Moved to a new system", state="IN_PROGRESS")
     assert lacking(am) == []
     am.update_implementation(i.id, state="IMPLEMENTED")
     assert len(lacking(am)) == 3
@@ -200,7 +200,7 @@ def test_each_implementation_is_counted_for_itself(am, make):  # noqa: F811
     c, a = make("MONTHLY", "2026-02-01")
     b = am.add_implementation(c.id, "Archive", state="IMPLEMENTED", implemented_on="2026-03-01")
     old = am.add_implementation(c.id, "Old system", state="IMPLEMENTED", implemented_on="2026-01-01")
-    am.update_implementation(old.id, state="RETIRED")
+    am.update_implementation(old.id, "Closed", state="RETIRED")
 
     def found():
         return [(x["scope"], x["period"]) for x in am.control("C-1")["missing_periods"]]

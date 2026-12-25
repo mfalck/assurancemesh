@@ -516,5 +516,8 @@
  "Reviews": "Gennemgange",
  "Corrections": "Rettelser",
  "Looked at": "Så på",
- "Period then": "Periode dengang"
+ "Period then": "Periode dengang",
+ "needed when what is in place, or since when, is changed": "skal udfyldes, når det ændres, om den er på plads, eller siden hvornår",
+ "Say why the state or the date is changed.": "Skriv, hvorfor tilstanden eller datoen ændres.",
+ "Changes, newest first": "Ændringer, nyeste først"
 }

@@ -4,6 +4,9 @@
 
 ### Added
 
+- Where a control is in place shows each change of it: what it was and became, why, who and when, also changes made before
+  this (`GET /implementations/{id}/changes`). Changing whether it is in place, or since when, needs a reason once it has
+  been implemented (over the API: `X-Change-Reason`).
 - Sign-ins are in the audit log as `SIGN_IN`, with the caller's address: each sign-in with the identity provider,
   and the first use of an API token or session from an address in a day (or since `serve` started).
 
