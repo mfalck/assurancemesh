@@ -160,6 +160,11 @@ def create_app(am: AssuranceMesh, *, open_without_token: bool = False, allowed_h
     def update_implementation(implementation_id: str, body: Dict[str, Any] = Body(...)) -> Any:
         return as_dict(am.update_implementation(implementation_id, am.caller.reason, **body))
 
+    @v1.get("/implementations/{implementation_id}/changes")
+    @needs("viewer")
+    def implementation_changes(implementation_id: str) -> Any:
+        return as_dict(am.implementation_changes(implementation_id))
+
     @v1.post("/controls/{control}/tests", status_code=201)
     @needs("editor")
     def record_test(control: str, body: Dict[str, Any] = Body(...)) -> Any:

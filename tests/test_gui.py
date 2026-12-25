@@ -542,3 +542,15 @@ def test_what_is_wrong_with_a_list_or_a_draft_is_said_in_danish(am, control, sai
     p = import_report.plan(am, reviewed(reference=None, supplier={"label": "Unknown"}, extra=1, title=2))
     messages = [m for i in items for m in (*i.problems, *i.warnings)] + p.problems + p.warnings
     assert len(messages) > 20 and [m for m in messages if i18n.tr_message(m) == m] == []
+
+
+def test_why_a_place_was_changed_is_asked_for_and_shown(window, am, control, said):  # noqa: F811
+    page = window.pages[CONTROLS]
+    i = am.add_implementation(control.id, "Portal", state="IMPLEMENTED", implemented_on="2026-02-01")
+    form = dialogs.ImplementationForm(page, am, control, [i])
+    form.which.setCurrentIndex(1)
+    assert fill(form, state="RETIRED") is None and "Say why the state" in said.pop()
+    assert fill(form, reason="Closed down").state == "RETIRED"
+    text = shown(window, CONTROLS, control.id)
+    assert "In place → " in text or "Implemented → " in text
+    assert "Closed down" in text and said == []

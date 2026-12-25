@@ -138,6 +138,8 @@ class ImplementationForm(Form):
         self.operator = self.line(tr("Performed by"))
         self.assessor = self.line(tr("Assessed by"))
         self.description = self.words(tr("How"), height=60)
+        self.reason = self.line(tr("Why it changed"), None,
+                                tr("needed when what is in place, or since when, is changed"))
         self.which.currentIndexChanged.connect(self.show_chosen)
 
     def _fields(self) -> Dict[str, Any]:
@@ -164,7 +166,7 @@ class ImplementationForm(Form):
         if i is None:
             return self.am.add_implementation(self.control.id, fields.pop("scope"), **fields)
         new = changed(i, fields)
-        return self.am.update_implementation(i.id, **new) if new else i
+        return self.am.update_implementation(i.id, words_of(self.reason), **new) if new else i
 
 
 class _OfControl(Form):

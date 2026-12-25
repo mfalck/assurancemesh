@@ -16,7 +16,8 @@ It is one of three programs that call each other over their APIs, with a shared 
 
 ContractMesh maps contractual requirements to these controls, and RiskMesh reads the controls, their tests, findings
 and reports. AssuranceMesh works on its own and calls neither: a test checks that it imports nothing of them. How to run
-them together: [CoreMesh's guide](https://github.com/mfalck/coremesh/blob/main/docs/running-together.md).
+them together: [CoreMesh's guide](https://github.com/mfalck/coremesh/blob/main/docs/running-together.md). What is built, and what is not, is in
+[docs/status.md](docs/status.md); what comes next is in [the shared roadmap](https://github.com/mfalck/coremesh/blob/main/ROADMAP.md).
 
 ## What it will not do for you
 
@@ -72,7 +73,8 @@ The first line is run once, in this folder. The program is in Danish or English 
 database as the command line; its address is shown at the bottom left.
 
 - **Controls:** search and filter, read a control with its history, and record a test, a conclusion, a finding, where it
-  is in place, and a new description. A conclusion that may no longer hold is marked, with why.
+  is in place, and a new description. Changes of where it is in place are shown, with why. A conclusion that may no
+  longer hold is marked, with why.
 - **Needs attention:** what is late, does not work or must be looked at again. Double-click a row to open it.
 - **Findings:** their state and deadline, why a deadline was changed, the evidence they are closed on, and accepted risks.
 - **Reports and evidence:** register where they are kept, and record what a review found. Every review of evidence is

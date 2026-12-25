@@ -209,6 +209,7 @@ class AssuranceMesh:
             evidence = [e for e in s.scalars(select(Evidence).order_by(Evidence.title))
                         if c.id in (e.control_ids or [])]
             return {"control": c, "versions": rows(ControlVersion), "implementations": implementations,
+                    "implementation_changes": {i.id: self._implementation_changes(s, i.id) for i in implementations},
                     "assessments": rows(Assessment), "tests": tests, "findings": rows(Finding),
                     "reports": [r for r in s.scalars(select(AssuranceReport)) if c.id in (r.control_ids or [])],
                     "missing_periods": periods.missing(c, implementations, tests, evidence, on),
@@ -229,11 +230,31 @@ class AssuranceMesh:
 
     def update_implementation(self, implementation_id: str, reason: Optional[str] = None,
                               **fields: Any) -> Implementation:
+        """What is said to be in place, and since when, is only changed with a reason; see implementation_changes."""
+        reason = (reason or self.caller.reason or "").strip() or None
         with self.write(reason) as s:
             i = self.get(s, Implementation, implementation_id)
+            before = (i.state, i.implemented_on)
             self._apply(i, fields, self.IMPLEMENTATION_FIELDS)
             self._check_implementation(i)
+            if before[0] in ("IMPLEMENTED", "RETIRED") and (i.state, i.implemented_on) != before and not reason:
+                raise ValidationError("Say why the state or the date is changed.")
             return i
+
+    def implementation_changes(self, implementation_id: str) -> List[Dict[str, Any]]:
+        """Each change of the implementation, oldest first: what it was and became, why, who and when. Read from the
+        audit log, so it also holds the changes made before this was shown."""
+        with self.read() as s:
+            self.get(s, Implementation, implementation_id)
+            return self._implementation_changes(s, implementation_id)
+
+    def _implementation_changes(self, s: Session, implementation_id: str) -> List[Dict[str, Any]]:
+        out = []
+        for e in audit_sql.entries(s, models.AUDIT_LOG, entity_type="Implementation", entity_id=implementation_id):
+            changes = {k: v for k, v in e["changes"].items() if k in self.IMPLEMENTATION_FIELDS}
+            if e["action"] == "UPDATE" and changes:
+                out.append({"changes": changes, "reason": e["reason"], "by": e["actor"], "on": e["timestamp"][:10]})
+        return out
 
     @staticmethod
     def _check_implementation(i: Implementation) -> None:
