@@ -18,7 +18,7 @@ from coremesh.caller import Caller
 from coremesh.errors import AuthenticationError, ConflictError, NotFoundError, PermissionDenied, ValidationError
 from coremesh.sso import SessionStore
 from coremesh.values import date_of, one_of, ref
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from . import backup as backups
@@ -38,6 +38,8 @@ from .models import (
     Objective,
     ObjectiveAssessment,
     ObjectiveVersion,
+    Task,
+    TaskDecision,
 )
 from .sso import SESSION_TOKEN as SESSION_PREFIX
 
@@ -47,6 +49,10 @@ DATE_FIELDS = {"implemented_on", "period_start", "period_end", "assessed_on", "r
                "found_on", "due", "closed_on", "issued", "expires", "reviewed_on"}
 VOCABULARY = {"kind": None, "frequency": models.FREQUENCIES, "severity": models.SEVERITY,
               "source": None, "report_type": models.REPORT_TYPES, "opinion": models.OPINIONS}
+
+
+TASK_TO_DO = ("OPEN", "IN_PROGRESS")
+TASK_FINISHED = ("APPROVED", "CANCELLED")
 
 
 def today() -> dt.date:
@@ -687,6 +693,11 @@ class AssuranceMesh:
                 one_of(f.acceptance["kind"], ("INTERNAL", "CUSTOMER", "REGULATORY"), "The acceptance's kind")
                 date_of(f.acceptance["decided_on"], "decided_on")
                 date_of(f.acceptance["until"], "until")
+            if state in ("VERIFIED", "CLOSED"):
+                left = [t.number for t in self._tasks(s, f.id) if t.state not in TASK_FINISHED]
+                if left:
+                    raise ValidationError(f"These tasks are neither approved nor cancelled: "
+                                          f"{', '.join(str(n) for n in left)}.")
             if evidence:
                 f.closure_evidence_ids = sorted(set(f.closure_evidence_ids or []) | set(evidence))
             f.closed_on = today() if state == "CLOSED" else None
@@ -701,6 +712,157 @@ class AssuranceMesh:
             if control:
                 q = q.where(Finding.control_id == self._control(s, control).id)
             return list(s.scalars(q))
+
+    # -- tasks ------------------------------------------------------------------------------------------------
+
+    @staticmethod
+    def _tasks(s: Session, finding_id: str) -> List[Task]:
+        return list(s.scalars(select(Task).where(Task.finding_id == finding_id).order_by(Task.number)))
+
+    def _task(self, s: Session, task_id: str) -> Task:
+        t = self.get(s, Task, task_id)
+        self._takes_tasks(self.get(s, Finding, t.finding_id))
+        return t
+
+    @staticmethod
+    def _takes_tasks(f: Finding) -> None:
+        if f.state in ("VERIFIED", "CLOSED"):
+            raise ConflictError("The finding is verified or closed; reopen it to change its tasks.")
+
+    def _account(self) -> Optional[str]:
+        """Who is signed in, whatever name is typed. None without a login: then there is only the name."""
+        c = self.caller
+        return (c.actor_id or c.actor) if c.role is not None else None
+
+    def create_task(self, finding_id: str, what: str, owner: Optional[str] = None, due: Any = None) -> Task:
+        """The finding's next step."""
+        with self.write() as s:
+            f = self.get(s, Finding, finding_id)
+            self._takes_tasks(f)
+            t = Task(finding_id=f.id, number=max((x.number for x in self._tasks(s, f.id)), default=0) + 1,
+                     what=(what or "").strip(), owner=owner, due=date_of(due, "due"))
+            if not t.what:
+                raise ValidationError("Say what is to be done.")
+            return self._new(s, t)
+
+    def update_task(self, task_id: str, reason: Optional[str] = None, **fields: Any) -> Task:
+        """What is to be done, by whom, when, and the evidence. Other words are another task: one that was done goes
+        back to being worked on. Other evidence needs a new approval."""
+        reason = (reason or self.caller.reason or "").strip() or None
+        with self.write(reason) as s:
+            t = self._task(s, task_id)
+            if t.state == "CANCELLED":
+                raise ConflictError("The task is cancelled; reopen it to change it.")
+            due, what, evidence = t.due, t.what, list(t.evidence_ids or [])
+            self._apply(t, fields, ("what", "owner", "due", "evidence_ids"))
+            t.what, t.evidence_ids = (t.what or "").strip(), sorted(set(self._evidence(s, t.evidence_ids or [])))
+            if not t.what:
+                raise ValidationError("Say what is to be done.")
+            if due and t.due != due and not reason:
+                raise ValidationError("Say why the deadline is changed.")
+            if t.what != what and t.state in ("DONE", "APPROVED"):
+                if not reason:
+                    raise ValidationError("Say why a task that was done is changed.")
+                self._not_done(t, "IN_PROGRESS")
+            elif t.evidence_ids != evidence and t.state == "APPROVED":
+                t.state = "DONE"
+            if t.what != what or t.evidence_ids != evidence:
+                t.version += 1
+            return t
+
+    @staticmethod
+    def _not_done(t: Task, state: str) -> None:
+        t.state, t.done_by, t.done_on, t.done_account = state, None, None, None
+
+    def set_task_state(self, task_id: str, state: str, reason: Optional[str] = None) -> Task:
+        """OPEN, IN_PROGRESS or CANCELLED. Done is said with report_task, and approved with decide_task."""
+        reason = (reason or self.caller.reason or "").strip() or None
+        with self.write(reason) as s:
+            t = self._task(s, task_id)
+            one_of(state, ("OPEN", "IN_PROGRESS", "CANCELLED"), "The state")
+            if not reason and state == "CANCELLED":
+                raise ValidationError("Say why the task is cancelled.")
+            if not reason and t.state in ("DONE", *TASK_FINISHED):
+                raise ValidationError("Say why the task is reopened.")
+            outcome = reason if state == "CANCELLED" else None if t.state == "CANCELLED" else t.outcome
+            if outcome != t.outcome:
+                t.outcome, t.version = outcome, t.version + 1
+            self._not_done(t, state)
+            return t
+
+    def report_task(self, task_id: str, done_by: str, outcome: str, evidence_ids: Sequence[str] = (),
+                    done_on: Any = None) -> Task:
+        """That the task is done, and by whom. It then waits for someone else's approval."""
+        with self.write() as s:
+            t = self._task(s, task_id)
+            if t.state not in ("OPEN", "IN_PROGRESS"):
+                raise ConflictError("The task is already done or cancelled; reopen it first.")
+            if not (done_by or "").strip():
+                raise ValidationError("Say who did it.")
+            if not (outcome or "").strip():
+                raise ValidationError("Say what was done.")
+            on = date_of(done_on, "done_on") or today()
+            if on > today():
+                raise ValidationError("A task cannot be done in the future.")
+            evidence = sorted(set(t.evidence_ids or []) | set(self._evidence(s, evidence_ids)))
+            if t.outcome != outcome.strip() or evidence != (t.evidence_ids or []):
+                t.version += 1
+            t.outcome, t.evidence_ids = outcome.strip(), evidence
+            t.state, t.done_by, t.done_on, t.done_account = "DONE", done_by.strip(), on, self._account()
+            return t
+
+    def decide_task(self, task_id: str, version: int, decision: str, decided_by: str,
+                    comment: Optional[str] = None) -> Task:
+        """Approves the version of a task that was read, or sends it back with a reason. Nobody approves their own work:
+        not under the name that did it, nor, with a login, from the account that reported it."""
+        with self.write() as s:
+            t = self._task(s, task_id)
+            one_of(decision, models.TASK_DECISIONS, "The decision")
+            if t.state != "DONE":
+                raise ConflictError("Only a task that is done and not yet approved can be decided on.")
+            if version != t.version:
+                raise ConflictError(f"The task was changed: it is now version {t.version}. Read it again first.")
+            who, comment = (decided_by or "").strip(), (comment or "").strip() or None
+            if not who:
+                raise ValidationError("Say who decides.")
+            if decision == "SENT_BACK" and not comment:
+                raise ValidationError("Say why it is sent back.")
+            if decision == "APPROVED" and (_name(who) == _name(t.done_by) or
+                                           (t.done_account is not None and t.done_account == self._account())):
+                raise ValidationError("Nobody approves their own work: someone else than the one who did it must.")
+            self._new(s, TaskDecision(task_id=t.id, version=t.version, decision=decision, comment=comment,
+                                      decided_by=who, decided_on=today(), what=t.what, outcome=t.outcome,
+                                      evidence_ids=list(t.evidence_ids or []), done_by=t.done_by))
+            if decision == "APPROVED":
+                t.state = "APPROVED"
+            else:
+                self._not_done(t, "IN_PROGRESS")
+            return t
+
+    def tasks(self, finding: Optional[str] = None, owner: Optional[str] = None,
+              within_days: Optional[int] = None) -> List[Dict[str, Any]]:
+        """The tasks with their finding and decisions. With within_days, those to be reminded of: late, due within that
+        many days, or waiting for approval."""
+        on = today()
+        with self.read() as s:
+            q = select(Task, Finding).join(Finding, Task.finding_id == Finding.id).order_by(Finding.key, Task.number)
+            if finding:
+                q = q.where(or_(Finding.id == finding, Finding.key == finding))
+            decisions: Dict[str, List[TaskDecision]] = {}
+            for d in s.scalars(select(TaskDecision).order_by(TaskDecision.created_at)):
+                decisions.setdefault(d.task_id, []).append(d)
+            out: List[Dict[str, Any]] = [
+                   {"task": t, "key": f"{f.key}/{t.number}", "finding": {"id": f.id, "key": f.key, "title": f.title},
+                    "decisions": decisions.get(t.id, []),
+                    "overdue": bool(t.due and t.due < on and t.state in TASK_TO_DO),
+                    "soon": bool(within_days is not None and t.due and t.state in TASK_TO_DO
+                                 and on <= t.due <= on + dt.timedelta(days=within_days))}
+                   for t, f in s.execute(q)]
+        if owner:
+            out = [x for x in out if _name(x["task"].owner) == _name(owner)]
+        if within_days is not None:
+            out = [x for x in out if x["overdue"] or x["soon"] or x["task"].state == "DONE"]
+        return out
 
     # -- assurance reports and evidence ------------------------------------------------------------------------
 
@@ -875,6 +1037,11 @@ class AssuranceMesh:
 
         def brief(x: Dict[str, Any]) -> Dict[str, Any]:
             return {"id": (x.get("control") or x["objective"])["id"], "key": x["key"]}
+        remind = self.tasks(within_days=within_days)
+
+        def task(x: Dict[str, Any]) -> Dict[str, Any]:
+            t = x["task"]
+            return {"id": t.id, "key": x["key"], "title": t.what, "owner": t.owner, "due": t.due}
         objectives = [x for x in self.objective_statuses(statuses) if x["state"] == "ACTIVE"]
         oe = "OPERATING_EFFECTIVENESS"
         return {
@@ -907,6 +1074,11 @@ class AssuranceMesh:
                                         if x["conclusion"] in ("NOT_ASSESSED", "INSUFFICIENT_EVIDENCE")],
             "open_findings": _count(f.severity for f in findings),
             "findings_overdue": [{"id": f.id, "key": f.key, "due": f.due} for f in findings if f.due and f.due < on],
+            "findings_soon": [{"id": f.id, "key": f.key, "due": f.due} for f in findings
+                              if f.due and on <= f.due <= on + dt.timedelta(days=within_days)],
+            "tasks_overdue": [task(x) for x in remind if x["overdue"]],
+            "tasks_soon": [task(x) for x in remind if x["soon"]],
+            "tasks_to_approve": [task(x) for x in remind if x["task"].state == "DONE"],
             "acceptances_expired": [{"id": f.id, "key": f.key} for f in findings if f.state == "RISK_ACCEPTED"
                                     and f.acceptance and (date_of(f.acceptance["until"], "until") or on) < on],
             # periods without proof that the control ran: to look into, not a conclusion
@@ -1037,6 +1209,10 @@ def _expiring(rows: Iterable[Any], on: dt.date, within_days: int) -> List[Dict[s
 def reaches(version: ObjectiveVersion, value: float) -> bool:
     """Whether what was measured reaches the target of that version. A comparison of two numbers, no conclusion."""
     return value >= version.target if version.comparison == "AT_LEAST" else value <= version.target
+
+
+def _name(name: Optional[str]) -> str:
+    return " ".join((name or "").split()).casefold()
 
 
 def _number(value: Any, what: str) -> float:

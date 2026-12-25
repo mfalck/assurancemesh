@@ -106,6 +106,12 @@ def build_parser() -> argparse.ArgumentParser:
     fi.add_argument("--report", metavar="ID", help="the assurance report they are from")
     fi.add_argument("--ignore-colour", action="store_true", help="a grey row does not mean that it is closed")
     finding.add_parser("list").add_argument("--state", choices=models.FINDING_STATES)
+    task = sub.add_parser("task", help="the tasks of the findings").add_subparsers(dest="task_command", required=True)
+    tl = task.add_parser("list")
+    tl.add_argument("--finding", metavar="KEY")
+    tl.add_argument("--owner", help="only the tasks of this person")
+    tl.add_argument("--days", type=int, help="only what to be reminded of: late, due within this many days, or done "
+                                             "and waiting for approval")
     report = sub.add_parser("report").add_subparsers(dest="report_command", required=True)
     rr = report.add_parser("read", help="a draft from an assurance report's PDF, to review and correct")
     rr.add_argument("file", help="an ISAE 3402, ISAE 3000 or SOC report as PDF; it is read on this computer")
@@ -290,13 +296,20 @@ def _run(args: argparse.Namespace) -> int:
             return _import_workbook(am, args, import_findings, "a title", prefix=args.prefix, found_on=args.found_on,
                                     source=args.source, report=args.report, grey_is_closed=not args.ignore_colour)
         for f in am.findings(args.state):
-            print(f"{f.key:<18} {f.severity:<9} {f.state:<15} {f.due or '':<11} {f.title}")
+            print(f"{f.key:<18} {f.severity:<9} {f.state:<15} {f.due or ''!s:<11} {f.title}")
+        return 0
+    if args.command == "task":
+        for row in am.tasks(args.finding, args.owner, args.days):
+            t = row["task"]
+            print(f"{row['key']:<18} {t.state:<12} {t.due or ''!s:<11} {'LATE' if row['overdue'] else '':<5} "
+                  f"{t.owner or '':<20} {' '.join(t.what.split())}")
         return 0
     if args.command == "report":
         if args.report_command == "import":
             return _import_report(am, args)
         for x in am.reports():
-            print(f"{x.id}  {x.kind:<12} {x.period_end or '':<11} {(x.subject or {}).get('label') or '':<24} {x.title}")
+            print(f"{x.id}  {x.kind:<12} {x.period_end or ''!s:<11} "
+                  f"{(x.subject or {}).get('label') or '':<24} {x.title}")
         return 0
     if args.command == "overview":
         _print(am.overview(args.days))

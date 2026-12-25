@@ -4,6 +4,11 @@
 
 ### Added
 
+- Tasks for findings: numbered steps with a deadline and who is responsible. Someone else than the one who did a task
+  approves it, or sends it back. An approval is of one version and is kept with what that version said; a change
+  afterwards needs a new one. An approved task changes neither the finding nor a conclusion. On the new *Tasks* page, over
+  the API (`/tasks`) and with `task list`. The new tables are made when a database from before is opened.
+- *Needs attention* also shows findings that are due soon, and tasks that are late, due soon or waiting for approval.
 - Control objectives: from provisions (DORA, NIS2, ISO 27001) to a target that can be measured, with who is responsible, the
   controls that serve it, measurements with their evidence, and a person's conclusion. Nothing makes an objective met by
   itself; what later speaks against the conclusion is shown beside it and under *Needs attention*. In the desktop program,

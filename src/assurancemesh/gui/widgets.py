@@ -57,6 +57,9 @@ SOURCE = {"CONTROL_TEST": "Control test", "INTERNAL_AUDIT": "Internal audit", "E
           "OTHER": "Other"}
 FINDING_STATE = {"OPEN": "Open", "IN_REMEDIATION": "Being remedied", "REMEDIATED": "Remedied, not verified",
                  "VERIFIED": "Verified", "CLOSED": "Closed", "RISK_ACCEPTED": "Risk accepted"}
+TASK_STATE = {"OPEN": "Open", "IN_PROGRESS": "In progress", "DONE": "Done, not approved", "APPROVED": "Approved",
+              "CANCELLED": "Cancelled"}
+TASK_DECISION = {"APPROVED": "Approved", "SENT_BACK": "Sent back"}
 REPORT_KIND = {"ISAE_3402": "ISAE 3402", "ISAE_3000": "ISAE 3000", "SOC_1": "SOC 1", "SOC_2": "SOC 2", "SOC_3": "SOC 3",
                "ISO_27001_CERTIFICATE": "ISO 27001 certificate", "PENETRATION_TEST": "Penetration test",
                "INTERNAL_AUDIT": "Internal audit", "SUPPLIER_ASSURANCE": "Supplier's assurance", "OTHER": "Other"}
@@ -72,7 +75,8 @@ ACCEPTANCE = {"INTERNAL": "Internal", "CUSTOMER": "The customer", "REGULATORY": 
 COLOUR = {"EFFECTIVE": "good", "PARTIALLY_EFFECTIVE": "warn", "INEFFECTIVE": "bad", "INSUFFICIENT_EVIDENCE": "warn",
           "NOT_ASSESSED": "quiet", "NOT_APPLICABLE": "quiet", "HIGH": "warn", "CRITICAL": "bad",
           "QUALIFIED": "warn", "ADVERSE": "bad", "DISCLAIMER": "bad", "EXPIRED": "bad", "INSUFFICIENT": "warn",
-          "SUPPORTS_CONTROL": "good", "MET": "good", "PARTIALLY_MET": "warn", "NOT_MET": "bad"}
+          "SUPPORTS_CONTROL": "good", "MET": "good", "PARTIALLY_MET": "warn", "NOT_MET": "bad",
+          "APPROVED": "good", "DONE": "warn", "CANCELLED": "quiet"}
 MIN_STRETCH = 220                             # the narrowest a title is shown
 _DAY_MONTH = re.compile(r"(\d{1,2})([./-])(\d{1,2})\2(\d{4})")
 

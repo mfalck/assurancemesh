@@ -58,6 +58,8 @@ TEST_RESULTS = ("PASSED", "PASSED_WITH_EXCEPTIONS", "FAILED", "NOT_PERFORMED")
 SEVERITY = ("LOW", "MEDIUM", "HIGH", "CRITICAL")
 FINDING_SOURCES = ("CONTROL_TEST", "INTERNAL_AUDIT", "EXTERNAL_AUDIT", "ASSURANCE_REPORT", "PENETRATION_TEST",
                    "VULNERABILITY_SCAN", "INCIDENT", "SELF_ASSESSMENT", "OTHER")
+TASK_STATES = ("OPEN", "IN_PROGRESS", "DONE", "APPROVED", "CANCELLED")
+TASK_DECISIONS = ("APPROVED", "SENT_BACK")
 FINDING_STATES = ("OPEN", "IN_REMEDIATION", "REMEDIATED", "VERIFIED", "CLOSED", "RISK_ACCEPTED")
 REPORT_KINDS = ("ISAE_3402", "ISAE_3000", "SOC_1", "SOC_2", "SOC_3", "ISO_27001_CERTIFICATE", "PENETRATION_TEST",
                 "INTERNAL_AUDIT", "SUPPLIER_ASSURANCE", "OTHER")
@@ -230,6 +232,39 @@ class Finding(Audited, Base):
     closed_on: Mapped[Optional[dt.date]] = mapped_column(Date)
     closure_evidence_ids: Mapped[List[str]] = mapped_column(default=list)
     acceptance: Mapped[Optional[Dict[str, Any]]] = mapped_column(JSON)   # who accepted, when, until, why
+
+
+class Task(Audited, Base):
+    """A step in remedying a finding. Done and approved are apart, and no task changes the finding or a conclusion."""
+    __tablename__ = "finding_tasks"
+    __table_args__ = (UniqueConstraint("finding_id", "number"),)
+    finding_id: Mapped[str] = mapped_column(ForeignKey("findings.id"))
+    number: Mapped[int] = mapped_column(Integer)                            # the order of the steps
+    what: Mapped[str] = mapped_column(Text)
+    owner: Mapped[Optional[str]] = mapped_column(String(200))
+    due: Mapped[Optional[dt.date]] = mapped_column(Date)
+    version: Mapped[int] = mapped_column(Integer, default=1)                # of what, outcome and evidence together
+    state: Mapped[str] = mapped_column(String(20), default="OPEN")
+    outcome: Mapped[Optional[str]] = mapped_column(Text)                    # what was done, or why it is not to be
+    evidence_ids: Mapped[List[str]] = mapped_column(default=list)
+    done_by: Mapped[Optional[str]] = mapped_column(String(200))
+    done_on: Mapped[Optional[dt.date]] = mapped_column(Date)
+    done_account: Mapped[Optional[str]] = mapped_column(String(300))        # who reported it, where there is a login
+
+
+class TaskDecision(Audited, Base):
+    """That someone approved a version of a task, or sent it back, with what that version said. Never changed."""
+    __tablename__ = "finding_task_decisions"
+    task_id: Mapped[str] = mapped_column(ForeignKey("finding_tasks.id"))
+    version: Mapped[int] = mapped_column(Integer)
+    decision: Mapped[str] = mapped_column(String(20))
+    comment: Mapped[Optional[str]] = mapped_column(Text)
+    decided_by: Mapped[str] = mapped_column(String(200))
+    decided_on: Mapped[dt.date] = mapped_column(Date)
+    what: Mapped[str] = mapped_column(Text)
+    outcome: Mapped[Optional[str]] = mapped_column(Text)
+    evidence_ids: Mapped[List[str]] = mapped_column(default=list)
+    done_by: Mapped[Optional[str]] = mapped_column(String(200))
 
 
 class AssuranceReport(Audited, Base):
