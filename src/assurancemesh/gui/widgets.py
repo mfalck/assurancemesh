@@ -37,6 +37,9 @@ CONCLUSION = {"NOT_ASSESSED": "Not assessed", "EFFECTIVE": "Effective", "PARTIAL
               "NOT_APPLICABLE": "Not applicable"}
 DIMENSION = {"DESIGN": "Design", "IMPLEMENTATION": "Implementation",
              "OPERATING_EFFECTIVENESS": "Operating effectiveness"}
+OBJECTIVE = {"NOT_ASSESSED": "Not assessed", "MET": "Met", "PARTIALLY_MET": "Partly met", "NOT_MET": "Not met",
+             "INSUFFICIENT_EVIDENCE": "Not enough evidence"}
+COMPARISON = {"AT_LEAST": "At least", "AT_MOST": "At most"}
 KIND = {"PREVENTIVE": "Preventive", "DETECTIVE": "Detective", "CORRECTIVE": "Corrective", "DIRECTIVE": "Directive"}
 CONTROL_STATE = {"ACTIVE": "Active", "RETIRED": "Retired"}
 FREQUENCY = {"CONTINUOUS": "Continuously", "DAILY": "Daily", "WEEKLY": "Weekly", "MONTHLY": "Monthly",
@@ -69,7 +72,7 @@ ACCEPTANCE = {"INTERNAL": "Internal", "CUSTOMER": "The customer", "REGULATORY": 
 COLOUR = {"EFFECTIVE": "good", "PARTIALLY_EFFECTIVE": "warn", "INEFFECTIVE": "bad", "INSUFFICIENT_EVIDENCE": "warn",
           "NOT_ASSESSED": "quiet", "NOT_APPLICABLE": "quiet", "HIGH": "warn", "CRITICAL": "bad",
           "QUALIFIED": "warn", "ADVERSE": "bad", "DISCLAIMER": "bad", "EXPIRED": "bad", "INSUFFICIENT": "warn",
-          "SUPPORTS_CONTROL": "good"}
+          "SUPPORTS_CONTROL": "good", "MET": "good", "PARTIALLY_MET": "warn", "NOT_MET": "bad"}
 MIN_STRETCH = 220                             # the narrowest a title is shown
 _DAY_MONTH = re.compile(r"(\d{1,2})([./-])(\d{1,2})\2(\d{4})")
 
@@ -305,6 +308,16 @@ def number_of(field: QLineEdit, what: str) -> Optional[int]:
     if text is not None and not (text.isascii() and text.isdecimal()):
         raise ValueError(tr("{what} must be a whole number.", what=what))
     return int(text) if text else None
+
+
+def decimal_of(field: QLineEdit, what: str) -> Optional[float]:
+    """99.5 or 99,5. Nothing between the thousands, so that 1.000 cannot be two different numbers unnoticed."""
+    text = words_of(field)
+    if text is None:
+        return None
+    if not re.fullmatch(r"-?[0-9]+([.,][0-9]+)?", text):
+        raise ValueError(tr("{what} must be a number, e.g. 99.5.", what=what))
+    return float(text.replace(",", "."))
 
 
 def lines_of(field: QPlainTextEdit) -> List[str]:

@@ -1,4 +1,5 @@
-"""The forms: a control and its descriptions, implementations, tests, assessments, findings, reports and evidence.
+"""The forms: a control and its descriptions, implementations, tests, assessments, control objectives, findings,
+reports and evidence.
 What a person concludes is never filled in for them."""
 
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
@@ -10,6 +11,7 @@ from ..service import AssuranceMesh
 from .i18n import tr, tr_message
 from .widgets import (
     ACCEPTANCE,
+    COMPARISON,
     CONCLUSION,
     CONTROL_STATE,
     DIMENSION,
@@ -19,6 +21,7 @@ from .widgets import (
     IMPLEMENTATION_STATE,
     KIND,
     METHOD,
+    OBJECTIVE,
     OPINION,
     REPORT_KIND,
     REPORT_TYPE,
@@ -30,6 +33,7 @@ from .widgets import (
     Ticks,
     button,
     day_of,
+    decimal_of,
     label,
     lines_of,
     natural,
@@ -269,6 +273,166 @@ class AssessmentForm(_OfControl):
             test_ids=self.tests.ticked(), evidence_ids=self.evidence.ticked(),
             period_start=day_of(self.start, tr("Covers from")), period_end=day_of(self.end, tr("Covers to")),
             review_by=day_of(self.review_by, tr("Assess again by")))
+
+
+# -- control objectives ----------------------------------------------------------------------------------------
+
+def amount(value: float, unit: Optional[str] = None) -> str:
+    return f"{value:.10g}" + (f" {unit}" if unit else "")
+
+
+def target_text(v: Any) -> str:
+    """A version's or a status's target: At least 99.5 %."""
+    comparison, target, unit = ((v["comparison"], v["target"], v["unit"]) if isinstance(v, dict)
+                                else (v.comparison, v.target, v.unit))
+    return f"{tr(COMPARISON[comparison])} {amount(target, unit)}"
+
+
+class _Target(Form):
+    """What an objective says and how it is measured, new or as it was."""
+
+    def _target(self, v: Any = None) -> None:
+        self.statement = self.words(tr("What must be achieved"), v.statement if v else None, height=60)
+        self.measure = self.words(tr("What is measured"), v.measure if v else None,
+                                  tr("e.g. the share of backups that were restored without errors in the quarter"), 60)
+        self.comparison = self.pick(tr("The target is"), COMPARISON, v.comparison if v else "AT_LEAST")
+        self.target = self.line(tr("Target"), amount(v.target) if v else None, tr("a number, e.g. 99.5"))
+        self.unit = self.line(tr("Unit"), v.unit if v else None, tr("e.g. %, days or hours"))
+
+    def _said(self) -> Dict[str, Any]:
+        target = decimal_of(self.target, tr("Target"))
+        if target is None:
+            raise ValueError(tr("Give the target as a number."))
+        return {"statement": words_of(self.statement) or "", "measure": words_of(self.measure) or "",
+                "comparison": self.comparison.currentData(), "target": target, "unit": words_of(self.unit)}
+
+
+class ObjectiveForm(_Target):
+    """A new control objective, or what is recorded about one. Its target is changed with TargetForm."""
+
+    def __init__(self, parent: Optional[QWidget], am: AssuranceMesh, objective: Any = None):
+        o = self.objective = objective
+        super().__init__(parent, tr("Edit {key}", key=o.key) if o else tr("New control objective"))
+        self.am = am
+        if o is None:
+            self.key = self.line(tr("Number"), None, tr("e.g. OBJ-BACKUP"))
+        self.title = self.line(tr("Title"), o.title if o else None)
+        if o is None:
+            self._target()
+        self.owner = self.line(tr("Responsible"), o.owner if o else None)
+        self.refs = self.words(tr("Provisions"), reference_text(o.provisions if o else None),
+                               tr("one on each line, e.g. DORA:2022/2554:Art. 12"), 60)
+        self.controls = Ticks()
+        mine = set((o.control_ids if o else None) or [])
+        for c in sorted(am.controls(), key=lambda c: natural(c.key)):
+            if c.state == "ACTIVE" or c.id in mine:
+                self.controls.offer(f"{c.key} {c.title}", c.id, ticked=c.id in mine)
+        self.form.addRow(tr("Controls that serve it"), self.controls)
+        if o is not None:
+            self.state = self.pick(tr("State"), CONTROL_STATE, o.state)
+        self.notes = self.words(tr("Notes"), o.notes if o else None, height=60)
+
+    def save(self) -> Any:
+        o = self.objective
+        fields: Dict[str, Any] = {
+                  "title": words_of(self.title) or "", "owner": words_of(self.owner),
+                  "provisions": references(lines_of(self.refs)), "control_ids": self.controls.ticked(),
+                  "notes": words_of(self.notes)}
+        if o is None:
+            return self.am.create_objective(words_of(self.key) or "", fields.pop("title"), **self._said(), **fields)
+        if set(fields["control_ids"]) == set(o.control_ids or []):
+            fields["control_ids"] = o.control_ids
+        new = changed(o, {**fields, "state": self.state.currentData()})
+        return self.am.update_objective(o.id, **new) if new else o
+
+
+class TargetForm(_Target):
+    def __init__(self, parent: Optional[QWidget], am: AssuranceMesh, objective: Any, version: Any):
+        super().__init__(parent, tr("New target for {key}", key=objective.key), tr(
+            "The earlier target is kept. What was measured and concluded on it stays, and is shown as being on an "
+            "earlier version."))
+        self.am, self.objective, self.version = am, objective, version
+        self._target(version)
+        self.reason = self.line(tr("Why it changed"))
+
+    def save(self) -> Any:
+        said = self._said()
+        if not changed(self.version, said):
+            raise ValueError(tr("The target is the same as before."))
+        return self.am.revise_objective(self.objective.id, words_of(self.reason) or "", **said)
+
+
+class MeasurementForm(Form):
+    def __init__(self, parent: Optional[QWidget], am: AssuranceMesh, objective: Any, version: Any):
+        super().__init__(parent, tr("Measurement of {key}", key=objective.key), tr(
+            "A measurement is not changed afterwards, and does not conclude that the objective is met: that is for you "
+            "to assess."))
+        self.am, self.objective = am, objective
+        self.form.addRow(tr("What is measured"), label(version.measure))
+        self.form.addRow(tr("Target"), label(target_text(version)))
+        self.value = self.line(tr("Measured"), None, tr("a number, e.g. 99.5"))
+        self.start = self.line(tr("Covers from"), None, tr("a date, e.g. 2026-03-31"))
+        self.end = self.line(tr("Covers to"))
+        self.by = self.line(tr("Measured by"), me(am))
+        self.on = self.line(tr("Measured on"), None, tr("empty for today"))
+        self.note = self.words(tr("Note"), height=60)
+        self.evidence = Ticks()
+        self.form.addRow(tr("Evidence that shows it"), self.evidence)
+        offer_objective_evidence(am, self.evidence, objective)
+        self.form.addRow("", button(tr("Register evidence…"), self.register))
+
+    def register(self) -> None:
+        form = EvidenceForm(self, self.am, self.objective.control_ids or [])
+        if form.exec():
+            self.evidence.offer(form.result_value.title, form.result_value.id, ticked=True)
+
+    def save(self) -> Any:
+        value = decimal_of(self.value, tr("Measured"))
+        if value is None:
+            raise ValueError(tr("Give what was measured as a number."))
+        return self.am.record_measurement(
+            self.objective.id, value, words_of(self.by) or "", period_start=day_of(self.start, tr("Covers from")),
+            period_end=day_of(self.end, tr("Covers to")), measured_on=day_of(self.on, tr("Measured on")),
+            note=words_of(self.note), evidence_ids=self.evidence.ticked())
+
+
+def offer_objective_evidence(am: AssuranceMesh, ticks: Ticks, objective: Any) -> None:
+    """The evidence of its controls, and what is not linked to any control. Nothing is ticked."""
+    for e in am.evidence():
+        if not e.control_ids or set(e.control_ids) & set(objective.control_ids or []):
+            ticks.offer(f"{e.title} ({tr(EVIDENCE[am.evidence_state(e)])})", e.id)
+
+
+class ObjectiveAssessmentForm(Form):
+    """A person's conclusion on the objective. Neither it nor what it rests on is suggested."""
+
+    def __init__(self, parent: Optional[QWidget], am: AssuranceMesh, objective: Any, shown: Dict[str, Any]):
+        super().__init__(parent, tr("Assess {key}", key=objective.key), tr(
+            "Whether the objective is met is your conclusion. Neither a measurement that reaches the target nor "
+            "controls that work decide it."))
+        self.am, self.objective = am, objective
+        self.conclusion = self.pick(tr("Conclusion"), {k: v for k, v in OBJECTIVE.items() if k != "NOT_ASSESSED"},
+                                    everything=tr("Not chosen"))
+        self.why = self.words(tr("Why"), height=60)
+        self.measurements = Ticks(70)
+        for m in reversed(shown["measurements"]):
+            unit = next(v.unit for v in shown["versions"] if v.id == m.version_id)
+            self.measurements.offer(f"{m.period_end or m.measured_on}: {amount(m.value, unit)}", m.id)
+        self.form.addRow(tr("Rests on measurements"), self.measurements)
+        self.evidence = Ticks(70)
+        self.form.addRow(tr("Rests on evidence"), self.evidence)
+        offer_objective_evidence(am, self.evidence, objective)
+        self.limits = self.line(tr("Limitations"))
+        self.by = self.line(tr("Assessed by"), me(am))
+        self.review_by = self.line(tr("Assess again by"), None, tr("a date, e.g. 2026-03-31"))
+
+    def save(self) -> Any:
+        if self.conclusion.currentData() is None:
+            raise ValueError(tr("Choose the conclusion."))
+        return self.am.assess_objective(
+            self.objective.id, self.conclusion.currentData(), words_of(self.why) or "", words_of(self.by) or "",
+            limitations=words_of(self.limits), measurement_ids=self.measurements.ticked(),
+            evidence_ids=self.evidence.ticked(), review_by=day_of(self.review_by, tr("Assess again by")))
 
 
 class FindingForm(Form):

@@ -31,7 +31,7 @@ from assurancemesh import (  # noqa: E402
 from assurancemesh.gui import dialogs, i18n, pages, widgets  # noqa: E402
 from assurancemesh.gui.app import MainWindow  # noqa: E402
 
-CONTROLS, ATTENTION, FINDINGS, REPORTS, EVIDENCE, IMPORT, IMPORT_FINDINGS = range(7)
+CONTROLS, OBJECTIVES, ATTENTION, FINDINGS, REPORTS, EVIDENCE, IMPORT, IMPORT_FINDINGS = range(8)
 OE = "OPERATING_EFFECTIVENESS"
 
 
@@ -93,6 +93,7 @@ NAMES = {"CONCLUSION": models.CONCLUSIONS, "DIMENSION": models.DIMENSIONS, "KIND
          "FINDING_STATE": models.FINDING_STATES, "REPORT_KIND": models.REPORT_KINDS,
          "REPORT_TYPE": models.REPORT_TYPES, "OPINION": models.OPINIONS,
          "EVIDENCE": (*models.EVIDENCE_STATES, "EXPIRED"), "STATEMENT": models.STATEMENT_KINDS,
+         "OBJECTIVE": ("NOT_ASSESSED", *models.OBJECTIVE_CONCLUSIONS), "COMPARISON": models.COMPARISONS,
          "ACCEPTANCE": ("INTERNAL", "CUSTOMER", "REGULATORY")}
 
 
@@ -173,7 +174,8 @@ def test_what_someone_wrote_is_not_read_as_markup(window, am):  # noqa: F811
     c = am.create_control("X", bad, bad, objective=bad, owner=bad, notes=bad)
     f = am.create_finding("F", bad, description=bad, control_id=c.id)
     e = am.register_evidence(bad, bad, control_ids=[c.id])
-    for page, item, times in ((CONTROLS, c, 5), (FINDINGS, f, 3), (EVIDENCE, e, 2)):
+    o = am.create_objective("O", bad, bad, bad, 1, unit=bad, owner=bad, notes=bad)
+    for page, item, times in ((CONTROLS, c, 5), (OBJECTIVES, o, 6), (FINDINGS, f, 3), (EVIDENCE, e, 2)):
         text = shown(window, page, item.id)
         assert text.count(bad) == times and "<img" not in window.pages[page].text.toHtml()
 
@@ -554,3 +556,53 @@ def test_why_a_place_was_changed_is_asked_for_and_shown(window, am, control, sai
     text = shown(window, CONTROLS, control.id)
     assert "In place → " in text or "Implemented → " in text
     assert "Closed down" in text and said == []
+
+
+# -- control objectives -------------------------------------------------------------------------------------
+
+def test_an_objective_from_new_to_concluded(window, am, control, said):  # noqa: F811
+    page = window.pages[OBJECTIVES]
+    form = dialogs.ObjectiveForm(page, am)
+    tick(form.controls, control.id)
+    assert fill(form, key="OBJ-1", title="Restored", statement="Data can be restored.", measure="Share") is None
+    assert "Give the target" in said.pop()
+    assert fill(form, target="1.000,5") is None and "must be a number" in said.pop()
+    o = fill(form, target="99,5", unit="%", refs="DORA:2022/2554:Art. 12", owner="Lead")
+    assert o.control_ids == [control.id] and o.provisions[0]["ref"] == "Art. 12"
+    text = shown(window, OBJECTIVES, o.id)
+    assert "At least 99.5 %" in text and "Not assessed" in text and "CTL-BACKUP-01" in text
+    assert "OBJ-1 Restored" in shown(window, CONTROLS, control.id)
+
+    version = am.objective(o.id)["versions"][-1]
+    form = dialogs.MeasurementForm(page, am, o, version)
+    assert fill(form) is None and "Give what was measured" in said.pop()
+    m = fill(form, value="99.7", start="2026-07-01", end="2026-09-30")
+    form = dialogs.ObjectiveAssessmentForm(page, am, o, am.objective(o.id))
+    assert form.measurements.ticked() == [] and form.conclusion.currentData() is None       # nothing is suggested
+    assert fill(form, why="It works.") is None and "Choose the conclusion" in said.pop()
+    assert fill(form, conclusion="MET") is None and "rests on measurements" in said.pop()
+    tick(form.measurements, m.id)
+    assert fill(form).conclusion == "MET"
+
+    form = dialogs.TargetForm(page, am, o, version)
+    assert fill(form, reason="Stricter") is None and "same as before" in said.pop()
+    assert fill(form, target="99.9").number == 2
+    text = shown(window, OBJECTIVES, o.id)
+    assert "Concluded on an earlier target" in text and "Changed because: Stricter" in text
+    assert "99.7 % · reaches the target (At least 99.5 %)" in text
+    assert "look again" in cells(page.table, 4)[0]
+    assert fill(dialogs.ObjectiveForm(page, am, o), owner="CISO").owner == "CISO"
+
+
+def test_an_objective_is_opened_from_what_needs_attention(window, am, control):  # noqa: F811
+    o = am.create_objective("OBJ-1", "Restored", "S", "M", 98)
+    am.record_measurement(o.id, 90, "Ops")
+    am.assess_objective(o.id, "NOT_MET", "Too low.", "Lead")
+    window.nav.setCurrentRow(ATTENTION)
+    page = window.pages[ATTENTION]
+    page.kinds.choose("objectives_not_met")
+    assert cells(page.items, 1) == ["Restored"]
+    page.items.choose(o.id)
+    page.open_chosen()
+    assert window.stack.currentIndex() == OBJECTIVES and window.pages[OBJECTIVES].table.key() == o.id
+    assert cells(window.pages[OBJECTIVES].table, 5) == ["None"]

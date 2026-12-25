@@ -8,6 +8,7 @@ open findings since, so a reader sees when a conclusion no longer fits what happ
 
 import contextlib
 import datetime as dt
+import math
 from typing import Any, ClassVar, Dict, Iterable, Iterator, List, Optional, Sequence, Type, TypeVar
 
 from coremesh import caller as callers
@@ -33,6 +34,10 @@ from .models import (
     EvidenceReview,
     Finding,
     Implementation,
+    Measurement,
+    Objective,
+    ObjectiveAssessment,
+    ObjectiveVersion,
 )
 from .sso import SESSION_TOKEN as SESSION_PREFIX
 
@@ -155,13 +160,17 @@ class AssuranceMesh:
             raise ValidationError("A control needs a key and a title.")
         one_of(c.kind, models.CONTROL_KINDS, "The kind")
         one_of(c.state, models.CONTROL_STATES, "The state")
+        c.framework_refs = self._references(c.framework_refs)
+
+    @staticmethod
+    def _references(given: Any) -> List[Dict[str, str]]:
         refs = []
-        for r in c.framework_refs or []:
+        for r in given or []:
             if not (isinstance(r, dict) and all(str(r.get(k) or "").strip() for k in ("framework", "version", "ref"))):
                 raise ValidationError("A framework reference names the framework, its version and the reference, "
                                       "e.g. ISO/IEC 27001, 2022, A.8.13.")
             refs.append({k: str(r[k]).strip() for k in ("framework", "version", "ref")})
-        c.framework_refs = refs
+        return refs
 
     def _version(self, s: Session, c: Control, number: int, description: str, objective: Optional[str],
                  reason: Optional[str]) -> ControlVersion:
@@ -210,6 +219,8 @@ class AssuranceMesh:
                         if c.id in (e.control_ids or [])]
             return {"control": c, "versions": rows(ControlVersion), "implementations": implementations,
                     "implementation_changes": {i.id: self._implementation_changes(s, i.id) for i in implementations},
+                    "objectives": [o for o in s.scalars(select(Objective).order_by(Objective.key))
+                                   if c.id in (o.control_ids or [])],
                     "assessments": rows(Assessment), "tests": tests, "findings": rows(Finding),
                     "reports": [r for r in s.scalars(select(AssuranceReport)) if c.id in (r.control_ids or [])],
                     "missing_periods": periods.missing(c, implementations, tests, evidence, on),
@@ -417,6 +428,192 @@ class AssuranceMesh:
             since = audit_sql.aware(changed_since)
             out = [x for x in out if since is not None and x["changed_at"] >= since]
         return out
+
+    # -- control objectives ----------------------------------------------------------------------------------
+
+    OBJECTIVE_FIELDS = ("title", "owner", "provisions", "control_ids", "state", "notes")
+
+    def _objective(self, s: Session, key_or_id: str) -> Objective:
+        found = s.get(Objective, key_or_id) or s.scalar(select(Objective).where(Objective.key == key_or_id))
+        if found is None:
+            raise NotFoundError(f"Objective {key_or_id!r} not found.")
+        return found
+
+    def create_objective(self, key: str, title: str, statement: str, measure: str, target: float, *,
+                         comparison: str = "AT_LEAST", unit: Optional[str] = None, **fields: Any) -> Objective:
+        """What must be achieved, and the target it is measured against: `comparison` says whether the measured value
+        must be at least or at most the target."""
+        with self.write() as s:
+            o = Objective(key=key.strip(), title=title.strip())
+            self._apply(o, fields, self.OBJECTIVE_FIELDS)
+            self._check_objective(s, o)
+            self._new(s, o)
+            self._objective_version(s, o, 1, statement, measure, comparison, target, unit, None)
+            return o
+
+    def update_objective(self, objective: str, reason: Optional[str] = None, **fields: Any) -> Objective:
+        """Who answers for it, its provisions and its controls. What it says and its target: revise_objective."""
+        with self.write(reason) as s:
+            o = self._objective(s, objective)
+            self._apply(o, fields, self.OBJECTIVE_FIELDS)
+            self._check_objective(s, o)
+            return o
+
+    def _check_objective(self, s: Session, o: Objective) -> None:
+        if not o.key or not o.title:
+            raise ValidationError("An objective needs a key and a title.")
+        one_of(o.state, models.CONTROL_STATES, "The state")
+        o.provisions = self._references(o.provisions)
+        o.control_ids = list(dict.fromkeys(self._control(s, c).id for c in o.control_ids or []))
+
+    def _objective_version(self, s: Session, o: Objective, number: int, statement: str, measure: str, comparison: str,
+                           target: float, unit: Optional[str], reason: Optional[str]) -> ObjectiveVersion:
+        if not (statement or "").strip() or not (measure or "").strip():
+            raise ValidationError("Say what must be achieved, and what is measured to show it.")
+        one_of(comparison, models.COMPARISONS, "The comparison")
+        return self._new(s, ObjectiveVersion(
+            objective_id=o.id, number=number, statement=statement.strip(), measure=measure.strip(),
+            comparison=comparison, target=_number(target, "The target"), unit=(unit or "").strip() or None,
+            change_reason=reason))
+
+    def revise_objective(self, objective: str, reason: str, **fields: Any) -> ObjectiveVersion:
+        """A new version: what is not given is as before. Measurements and conclusions on the earlier one are kept,
+        and say which version they were on."""
+        if not (reason or "").strip():
+            raise ValidationError("Say why the objective changed.")
+        names = ("statement", "measure", "comparison", "target", "unit")
+        unknown = set(fields) - set(names)
+        if unknown:
+            raise ValidationError(f"Unknown fields: {', '.join(sorted(unknown))}.")
+        with self.write(reason) as s:
+            o = self._objective(s, objective)
+            last = self._objective_versions(s, o.id)[-1]
+            new = {n: fields.get(n, getattr(last, n)) for n in names}
+            return self._objective_version(s, o, last.number + 1, **new, reason=reason.strip())
+
+    @staticmethod
+    def _objective_versions(s: Session, objective_id: str) -> List[ObjectiveVersion]:
+        return list(s.scalars(select(ObjectiveVersion).where(ObjectiveVersion.objective_id == objective_id)
+                              .order_by(ObjectiveVersion.number)))
+
+    def record_measurement(self, objective: str, value: float, measured_by: str, *, period_start: Any = None,
+                           period_end: Any = None, measured_on: Any = None, note: Optional[str] = None,
+                           evidence_ids: Sequence[str] = ()) -> Measurement:
+        """What was measured against the current target. It concludes nothing."""
+        with self.write() as s:
+            o = self._objective(s, objective)
+            if not (measured_by or "").strip():
+                raise ValidationError("Say who measured it.")
+            start, end = date_of(period_start, "period_start"), date_of(period_end, "period_end")
+            if start and end and end < start:
+                raise ValidationError("The period ends before it starts.")
+            return self._new(s, Measurement(
+                objective_id=o.id, version_id=self._objective_versions(s, o.id)[-1].id,
+                value=_number(value, "The value"), period_start=start, period_end=end,
+                measured_by=measured_by.strip(), measured_on=date_of(measured_on, "measured_on") or today(),
+                note=note, evidence_ids=self._evidence(s, evidence_ids)))
+
+    def assess_objective(self, objective: str, conclusion: str, rationale: str, assessed_by: str, *,
+                         limitations: Optional[str] = None, measurement_ids: Sequence[str] = (),
+                         evidence_ids: Sequence[str] = (), assessed_on: Any = None,
+                         review_by: Any = None) -> ObjectiveAssessment:
+        """A person's conclusion. That it is met, or partly, rests on measurements or evidence the person names."""
+        with self.write() as s:
+            o = self._objective(s, objective)
+            one_of(conclusion, models.OBJECTIVE_CONCLUSIONS, "The conclusion")
+            if not (rationale or "").strip() or not (assessed_by or "").strip():
+                raise ValidationError("An assessment needs its rationale and who made it.")
+            for m in measurement_ids:
+                if self.get(s, Measurement, m).objective_id != o.id:
+                    raise ValidationError("A measurement is of another objective.")
+            evidence = self._evidence(s, evidence_ids)
+            if conclusion in ("MET", "PARTIALLY_MET") and not (measurement_ids or evidence):
+                raise ValidationError("That an objective is met rests on measurements or evidence: name them.")
+            return self._new(s, ObjectiveAssessment(
+                objective_id=o.id, version_id=self._objective_versions(s, o.id)[-1].id, conclusion=conclusion,
+                rationale=rationale.strip(), limitations=limitations, measurement_ids=list(measurement_ids),
+                evidence_ids=evidence, assessed_by=assessed_by.strip(),
+                assessed_on=date_of(assessed_on, "assessed_on") or today(),
+                review_by=date_of(review_by, "review_by")))
+
+    def objectives(self, search: Optional[str] = None, framework: Optional[str] = None) -> List[Objective]:
+        with self.read() as s:
+            out = list(s.scalars(select(Objective).order_by(Objective.key)))
+        if search:
+            out = [o for o in out if search.casefold() in f"{o.key} {o.title}".casefold()]
+        if framework:
+            out = [o for o in out if any(r["framework"] == framework for r in o.provisions or [])]
+        return out
+
+    def objective(self, objective: str) -> Dict[str, Any]:
+        """An objective with all its versions, measurements and conclusions, oldest first, and its status."""
+        with self.read() as s:
+            o = self._objective(s, objective)
+            versions = self._objective_versions(s, o.id)
+            of = {v.id: v for v in versions}
+            measurements = self._measurements(s, o.id)
+            return {"objective": o, "versions": versions, "measurements": measurements,
+                    "reaches_target": {m.id: reaches(of[m.version_id], m.value) for m in measurements},
+                    "assessments": self._objective_assessments(s, o.id), "status": self.objective_status(o.id)}
+
+    @staticmethod
+    def _measurements(s: Session, objective_id: str) -> List[Measurement]:
+        """By the time they are about, then by when they were made: the last is the newest."""
+        found = s.scalars(select(Measurement).where(Measurement.objective_id == objective_id)
+                          .order_by(Measurement.created_at, Measurement.id))
+        return sorted(found, key=lambda m: (m.period_end or m.measured_on, m.measured_on))
+
+    @staticmethod
+    def _objective_assessments(s: Session, objective_id: str) -> List[ObjectiveAssessment]:
+        return list(s.scalars(select(ObjectiveAssessment).where(ObjectiveAssessment.objective_id == objective_id)
+                              .order_by(ObjectiveAssessment.created_at, ObjectiveAssessment.id)))
+
+    def objective_status(self, objective: str, on: Optional[dt.date] = None,
+                         controls: Optional[Dict[str, Dict[str, Any]]] = None) -> Dict[str, Any]:
+        """What was last concluded, the newest measurement against its target, and what the controls that serve it
+        were concluded to be. Side by side: none of them decides another. `controls`: their status, when known."""
+        on = on or today()
+        with self.read() as s:
+            o = self._objective(s, objective)
+            versions = self._objective_versions(s, o.id)
+            v, of = versions[-1], {x.id: x for x in versions}
+            measurements: List[Any] = self._measurements(s, o.id)
+            assessments: List[Any] = self._objective_assessments(s, o.id)
+            a = assessments[-1] if assessments else None
+            behind = [(controls or {}).get(c) or self.status(c, on) for c in o.control_ids or []]
+            later = [m for m in measurements if a is not None and m.id not in (a.measurement_ids or [])
+                     and _recorded(m) >= _recorded(a)]
+            last = measurements[-1] if measurements else None
+            times = [audit_sql.aware(x) for x in (
+                o.updated_at, *(x.created_at for x in versions),
+                *(x.created_at for x in (*measurements, *assessments)))]
+            return {
+                "objective": {"app": "assurancemesh", "type": "control_objective", "id": o.id,
+                              "label": f"{o.key} {o.title}"},
+                "key": o.key, "state": o.state, "owner": o.owner, "provisions": o.provisions or [],
+                "version": v.number, "statement": v.statement, "measure": v.measure, "comparison": v.comparison,
+                "target": v.target, "unit": v.unit,
+                "conclusion": a.conclusion if a else "NOT_ASSESSED",
+                "assessment_id": a.id if a else None, "assessed_on": a.assessed_on if a else None,
+                "assessed_by": a.assessed_by if a else None,
+                "on_current_version": a.version_id == v.id if a else None,
+                "overdue_review": bool(a and a.review_by and a.review_by < on),
+                # measured after the conclusion was made, and off the target
+                "missed_since": sum(1 for m in later if not reaches(of[m.version_id], m.value)),
+                "last_measurement": {
+                    "id": last.id, "value": last.value, "period_start": last.period_start,
+                    "period_end": last.period_end, "measured_on": last.measured_on,
+                    "reaches_target": reaches(of[last.version_id], last.value),
+                    "on_current_version": last.version_id == v.id} if last else None,
+                "controls": [{"id": x["control"]["id"], "key": x["key"], "label": x["control"]["label"],
+                              "state": x["state"],
+                              "dimensions": {d: y["conclusion"] for d, y in x["dimensions"].items()},
+                              "open_findings": sum(x["open_findings"].values())} for x in behind],
+                "as_of": on, "changed_at": max([t for t in times if t] + [x["changed_at"] for x in behind])}
+
+    def objective_statuses(self, controls: Optional[Sequence[Dict[str, Any]]] = None) -> List[Dict[str, Any]]:
+        known = {x["control"]["id"]: x for x in (self.statuses() if controls is None else controls)}
+        return [self.objective_status(o.id, controls=known) for o in self.objectives()]
 
     # -- findings ---------------------------------------------------------------------------------------------
 
@@ -677,7 +874,8 @@ class AssuranceMesh:
         missing = {c.id: periods.missing(c, places.get(c.id, []), tests.get(c.id, []), evidence, on) for c in controls}
 
         def brief(x: Dict[str, Any]) -> Dict[str, Any]:
-            return {"id": x["control"]["id"], "key": x["key"]}
+            return {"id": (x.get("control") or x["objective"])["id"], "key": x["key"]}
+        objectives = [x for x in self.objective_statuses(statuses) if x["state"] == "ACTIVE"]
         oe = "OPERATING_EFFECTIVENESS"
         return {
             "controls": len(statuses),
@@ -694,6 +892,19 @@ class AssuranceMesh:
                 v.get("on_current_version") is False for v in x["dimensions"].values())],
             "reviews_overdue": [brief(x) for x in statuses
                                 if any(v.get("overdue_review") for v in x["dimensions"].values())],
+            "objectives": len(objectives),
+            "by_objective": _count(x["conclusion"] for x in objectives),
+            "objectives_not_met": [brief(x) for x in objectives if x["conclusion"] == "NOT_MET"],
+            "objectives_missed_since": [brief(x) for x in objectives if x["missed_since"]],
+            # said to be met, while a control that serves it was concluded not to work
+            "objectives_control_fails": [brief(x) for x in objectives if x["conclusion"] in ("MET", "PARTIALLY_MET")
+                                         and any("INEFFECTIVE" in c["dimensions"].values() for c in x["controls"])],
+            "objectives_overdue": [brief(x) for x in objectives if x["overdue_review"]],
+            "objectives_on_an_older_version": [brief(x) for x in objectives if x["on_current_version"] is False],
+            "objectives_without_control": [brief(x) for x in objectives
+                                           if not any(c["state"] == "ACTIVE" for c in x["controls"])],
+            "objectives_not_assessed": [brief(x) for x in objectives
+                                        if x["conclusion"] in ("NOT_ASSESSED", "INSUFFICIENT_EVIDENCE")],
             "open_findings": _count(f.severity for f in findings),
             "findings_overdue": [{"id": f.id, "key": f.key, "due": f.due} for f in findings if f.due and f.due < on],
             "acceptances_expired": [{"id": f.id, "key": f.key} for f in findings if f.state == "RISK_ACCEPTED"
@@ -821,6 +1032,21 @@ def _expiring(rows: Iterable[Any], on: dt.date, within_days: int) -> List[Dict[s
     """The reports or evidence that still count, but not for much longer."""
     return [{"id": x.id, "title": x.title, "expires": x.expires} for x in rows
             if x.expires and on <= x.expires <= on + dt.timedelta(days=within_days)]
+
+
+def reaches(version: ObjectiveVersion, value: float) -> bool:
+    """Whether what was measured reaches the target of that version. A comparison of two numbers, no conclusion."""
+    return value >= version.target if version.comparison == "AT_LEAST" else value <= version.target
+
+
+def _number(value: Any, what: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        raise ValidationError(f"{what} must be a number.")
+    return float(value)
+
+
+def _recorded(x: Any) -> dt.datetime:
+    return audit_sql.aware(x.created_at) or audit_sql.now()
 
 
 def _by_control(rows: Iterable[Any]) -> Dict[str, List[Any]]:

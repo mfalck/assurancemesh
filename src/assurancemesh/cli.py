@@ -92,6 +92,10 @@ def build_parser() -> argparse.ArgumentParser:
                     help="what a reference such as A.8.13 is to when it does not say, e.g. 'ISO/IEC 27001:2022'")
     control.add_parser("list").add_argument("--search")
     control.add_parser("status").add_argument("control")
+    objective = sub.add_parser("objective", help="the control objectives, which are made in the desktop program or "
+                                                 "over the API").add_subparsers(dest="objective_command", required=True)
+    objective.add_parser("list").add_argument("--search")
+    objective.add_parser("status").add_argument("objective")
     finding = sub.add_parser("finding").add_subparsers(dest="finding_command", required=True)
     fi = finding.add_parser("import", help="findings from an Excel workbook: first only what would happen")
     _workbook_arguments(fi, "finding", "title=Observation", "kept in the audit log")
@@ -267,6 +271,18 @@ def _run(args: argparse.Namespace) -> int:
                       f"{st['OPERATING_EFFECTIVENESS']['conclusion']:<20} {c.title}")
         else:
             _print(am.status(args.control))
+        return 0
+    if args.command == "objective":
+        if args.objective_command == "status":
+            _print(am.objective_status(args.objective))
+            return 0
+        wanted = {o.id for o in am.objectives(args.search)}
+        for o in am.objective_statuses():
+            if o["objective"]["id"] in wanted:
+                last = o["last_measurement"]
+                target = f"{'>=' if o['comparison'] == 'AT_LEAST' else '<='} {o['target']:.10g}"
+                print(f"{o['key']:<18} {o['conclusion']:<22} {target:<12} "
+                      f"{format(last['value'], '.10g') if last else '-':<10} {o['objective']['label']}")
         return 0
     if args.command == "finding":
         if args.finding_command == "import":
