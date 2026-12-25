@@ -73,6 +73,16 @@ def test_a_person_signs_in_with_the_role_their_claims_give(am, sso, provider):
     assert "'token_hash': [None, '***']" in str(am.audit_log(entity_type="SsoSession"))
 
 
+def test_a_sign_in_is_in_the_audit_log_with_the_address_once(am, sso, provider):
+    client = TestClient(create_app(am, sso=sso, oidc_client=provider))
+    token = sign_in(client, {"roles": "AM.Readers"}, provider).json()["token"]
+    for _ in range(2):
+        assert client.get("/api/v1/controls", headers={"Authorization": f"Bearer {token}"}).status_code == 200
+    signed_in = [e for e in am.audit_log(entity_type="request") if e["action"] == "SIGN_IN"]
+    assert len(signed_in) == 1 and signed_in[0]["actor"] == "ann@example.invalid"
+    assert signed_in[0]["changes"]["how"] == "single sign-on" and signed_in[0]["changes"]["address"] == "testclient"
+
+
 def test_someone_the_map_gives_no_role_is_refused_and_it_is_recorded(am, sso, provider):
     client = TestClient(create_app(am, sso=sso, oidc_client=provider))
     assert sign_in(client, {"roles": ["Other.Group"]}, provider).status_code == 403

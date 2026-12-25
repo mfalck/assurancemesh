@@ -56,6 +56,10 @@ the same `issuer|subject` in all three: set `ASSURANCEMESH_OIDC_ISSUER`, `_CLIEN
 `src/assurancemesh/sso.py` for the rest. `/api/v1/auth/oidc/login` sends the browser to the provider, and the
 callback answers with a session token (`ams_...`, shown once) that lasts 8 hours. There are no users here: the
 role comes from the claims at each sign-in, and someone the map gives no role is refused, and the refusal logged.
+Each sign-in is in the audit log with the caller's address (`SIGN_IN`), and so is the first use of an API token
+or session from an address in a day. To serve others over https, put a proxy with TLS in front, as
+[ContractMesh's security notes](https://github.com/mfalck/contractmesh/blob/main/docs/security.md#tls-a-proxy-in-front-of-serve)
+describe (AssuranceMesh is on `127.0.0.1:8200`).
 
 ### The desktop program
 

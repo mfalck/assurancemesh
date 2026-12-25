@@ -4,6 +4,14 @@
 
 ### Added
 
+- Sign-ins are in the audit log as `SIGN_IN`, with the caller's address: each sign-in with the identity provider,
+  and the first use of an API token or session from an address in a day (or since `serve` started).
+
+### Changed
+
+- Single sign-on is CoreMesh 0.2's `coremesh.sso` instead of AssuranceMesh's own copy; settings, routes and session
+  tokens are as before. CoreMesh is now `coremesh[sql,http,oidc,sso]` 0.2.0.
+
 - Single sign-on with OpenID Connect (`ASSURANCEMESH_OIDC_*`), with the identity provider RiskMesh and
   ContractMesh use: a person is `issuer|subject` in the audit log, gets the role their claims map to, and a
   session token (`ams_`) of 8 hours. Someone the map gives no role is refused, and the refusal is logged.
