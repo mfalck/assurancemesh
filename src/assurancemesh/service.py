@@ -41,6 +41,7 @@ from .models import (
     Task,
     TaskDecision,
 )
+from .policies import Policies
 from .sso import SESSION_TOKEN as SESSION_PREFIX
 
 T = TypeVar("T", bound=models.Base)
@@ -59,7 +60,7 @@ def today() -> dt.date:
     return dt.date.today()
 
 
-class AssuranceMesh:
+class AssuranceMesh(Policies):
 
     def __init__(self, sessions: Any, actor: str = ""):
         self.sessions = sessions
@@ -228,6 +229,9 @@ class AssuranceMesh:
                     "objectives": [o for o in s.scalars(select(Objective).order_by(Objective.key))
                                    if c.id in (o.control_ids or [])],
                     "assessments": rows(Assessment), "tests": tests, "findings": rows(Finding),
+                    "policies": [p for p in s.scalars(select(models.Policy).order_by(models.Policy.key))
+                                 if c.id in (p.control_ids or [])],
+                    "exceptions": self.exceptions(control=c.id, on=on),
                     "reports": [r for r in s.scalars(select(AssuranceReport)) if c.id in (r.control_ids or [])],
                     "missing_periods": periods.missing(c, implementations, tests, evidence, on),
                     "evidence_expiring": _expiring(evidence, on, within_days)}
@@ -1092,6 +1096,7 @@ class AssuranceMesh:
                                  if self.evidence_state(e, on) == "EXPIRED"],
             "evidence_expiring": _expiring(evidence, on, within_days),
             "evidence_corrected": [{"id": e.id, "title": e.title} for e in evidence if e.corrected_since_review],
+            **self.policy_attention(within_days, on),
         }
 
     # -- backup and restore -----------------------------------------------------------------------------------

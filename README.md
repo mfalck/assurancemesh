@@ -1,7 +1,7 @@
 # AssuranceMesh
 
 Is a control designed to do what is needed, is it in place, and does it work over time? AssuranceMesh
-keeps the control objectives they serve, the controls, their implementations, the tests performed, assessments of each of the three
+keeps the policies and control objectives they serve, the controls, their implementations, the tests performed, assessments of each of the three
 questions, findings, assurance reports (ISAE 3402, ISAE 3000, SOC, ISO 27001 certificates, penetration
 tests) and references to evidence.
 
@@ -10,7 +10,7 @@ It is one of three programs that call each other over their APIs, with a shared 
 | Program | Owns |
 |---|---|
 | [ContractMesh](https://github.com/mfalck/contractmesh) | contracts, requirements, compliance, gaps, activities, suppliers, services, customers |
-| **AssuranceMesh** | control objectives, controls, their implementations, tests, assessments, findings with their tasks, and assurance reports |
+| **AssuranceMesh** | policies with their exceptions, control objectives, controls, their implementations, tests, assessments, findings with their tasks, and assurance reports |
 | [RiskMesh](https://github.com/mfalck/riskmesh) | risks, a control's effect on them, and the calculations |
 | [CoreMesh](https://github.com/mfalck/coremesh) (library) | audit chain, API tokens and roles, HTTP guards, correlation ids |
 
@@ -69,14 +69,16 @@ py -m pip install -e ".[gui,pdf]"
 py -m assurancemesh.cli gui
 ```
 
-The first line is run once, in this folder. The program is in Danish or English (`--language da`), and opens the same
-database as the command line; its address is shown at the bottom left.
+The first line is run once, in this folder. The program is in English, or in Danish when you choose it at the bottom
+left (or `--language da`), and opens the same database as the command line; its address is shown at the bottom left.
 
 - **Controls:** search and filter, read a control with its history, and record a test, a conclusion, a finding, where it
   is in place, and a new description. Changes of where it is in place are shown, with why. A conclusion that may no
   longer hold is marked, with why.
 - **Control objectives:** what the controls must achieve, from a provision (DORA, NIS2, ISO 27001) to a target that can be
   measured. See [below](#control-objectives).
+- **Policies** and **Policy exceptions:** what is required, which version is in force, and where it is departed from for a
+  time. See [below](#policies-and-exceptions).
 - **Needs attention:** what is late, does not work or must be looked at again. Double-click a row to open it.
 - **Findings:** their state and deadline, why a deadline was changed, the evidence they are closed on, and accepted risks.
 - **Tasks:** the steps that remedy the findings, what is late, and what waits for approval. See [below](#tasks).
@@ -206,6 +208,26 @@ measurements and conclusions on the earlier one are kept, and compared with the 
 A requirement in a contract is mapped to an objective in ContractMesh. Objectives are made in the desktop program or over
 the API (`POST /api/v1/objectives`, and `/versions`, `/measurements` and `/assessments` under one);
 `py -m assurancemesh.cli objective list` shows them.
+
+## Policies and exceptions
+
+The text of a policy stays where the organisation keeps such documents. Here is what it requires in short, where the text
+is, who is responsible, and which control objectives and controls it concerns.
+
+- **In force when approved:** a version counts when someone else than its author has approved it, with a day for the next
+  review. Until then the earlier version is in force. The name that wrote it is refused, and with a login also the account
+  that recorded it. Without a login it rests on the names people type, as for [tasks](#tasks).
+- **Reviewed, still holds:** a review without changes is recorded with a new day for the next one.
+- **An exception** says what is departed from, where, why, what can go wrong, what is done instead, and its last day. It
+  counts when someone else than the one who asked has approved it, and lapses after the last day. More time is a new
+  exception that someone approves. It is ended with a reason when it is not needed any more.
+- **It changes no conclusion:** a control that does not work does not work better because the exception is approved. The
+  exception is shown on the control.
+- Versions, exceptions and decisions stay as they were. What was decided before it was recorded gets the day it was decided;
+  the audit log has the day it was recorded.
+
+Over the API: `/api/v1/policies`, with `/versions`, `/decisions` and `/exceptions` under one, and `/api/v1/exceptions`, with
+`/decisions` under one. `py -m assurancemesh.cli policy list`, `policy status POL-01` and `policy exceptions` show them.
 
 ## Tasks
 

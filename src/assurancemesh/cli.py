@@ -71,7 +71,7 @@ def build_parser() -> argparse.ArgumentParser:
     serve.add_argument("--no-login", action="store_true", help="no tokens: one person on this computer")
     serve.add_argument("--docs", action="store_true")
     gui = sub.add_parser("gui", help="the desktop program (needs the gui extra)")
-    gui.add_argument("--language", choices=("da", "en"), help="default: the one chosen last, or the computer's")
+    gui.add_argument("--language", choices=("da", "en"), help="default: the one chosen last, or English")
     tokens = sub.add_parser("token").add_subparsers(dest="token_command", required=True)
     t = tokens.add_parser("create")
     t.add_argument("name")
@@ -96,6 +96,11 @@ def build_parser() -> argparse.ArgumentParser:
                                                  "over the API").add_subparsers(dest="objective_command", required=True)
     objective.add_parser("list").add_argument("--search")
     objective.add_parser("status").add_argument("objective")
+    policy = sub.add_parser("policy", help="the policies and their exceptions, which are made in the desktop program "
+                                           "or over the API").add_subparsers(dest="policy_command", required=True)
+    policy.add_parser("list").add_argument("--search")
+    policy.add_parser("status").add_argument("policy")
+    policy.add_parser("exceptions", help="every exception, with its state and last day").add_argument("--policy")
     finding = sub.add_parser("finding").add_subparsers(dest="finding_command", required=True)
     fi = finding.add_parser("import", help="findings from an Excel workbook: first only what would happen")
     _workbook_arguments(fi, "finding", "title=Observation", "kept in the audit log")
@@ -289,6 +294,19 @@ def _run(args: argparse.Namespace) -> int:
                 target = f"{'>=' if o['comparison'] == 'AT_LEAST' else '<='} {o['target']:.10g}"
                 print(f"{o['key']:<18} {o['conclusion']:<22} {target:<12} "
                       f"{format(last['value'], '.10g') if last else '-':<10} {o['objective']['label']}")
+        return 0
+    if args.command == "policy":
+        if args.policy_command == "status":
+            _print(am.policy_status(args.policy))
+        elif args.policy_command == "exceptions":
+            for row in am.exceptions(args.policy):
+                print(f"{row['key']:<18} {row['state']:<10} {row['exception'].until!s:<11} {row['policy']['key']:<18} "
+                      f"{' '.join(row['exception'].what.split())}")
+        else:
+            for row in am.policies(args.search):
+                version = f"version {row['in_force']}" if row["in_force"] else "not in force"
+                print(f"{row['key']:<18} {version:<13} "
+                      f"{row['newest_state']:<10} {row['review_by'] or ''!s:<11} {row['title']}")
         return 0
     if args.command == "finding":
         if args.finding_command == "import":

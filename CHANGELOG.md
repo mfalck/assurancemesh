@@ -4,6 +4,16 @@
 
 ### Added
 
+- Policies: what is required and where the text is kept, who is responsible, the control objectives and controls it
+  concerns, and its versions. A version is in force when someone else than its author has approved it and said when it is
+  to be reviewed next; the earlier one is in force until then. On the new *Policies* page, over the API (`/policies`)
+  and with `policy list` and `policy status`.
+- Exceptions from a policy: what is departed from, where, why and until when. Someone else than the one who asked
+  approves it. It lapses after its last day; more time is a new exception. It changes no conclusion. On the new *Policy
+  exceptions* page, over the API (`/exceptions`) and with `policy exceptions`. The new tables are made when a database
+  from before is opened.
+- *Needs attention* also shows policies that wait for approval, were sent back or are to be reviewed, and exceptions that
+  wait, end soon, have lapsed or were given under an earlier version.
 - Tasks for findings: numbered steps with a deadline and who is responsible. Someone else than the one who did a task
   approves it, or sends it back. An approval is of one version and is kept with what that version said; a change
   afterwards needs a new one. An approved task changes neither the finding nor a conclusion. On the new *Tasks* page, over
@@ -22,6 +32,8 @@
 
 ### Changed
 
+- The desktop program starts in English until another language is chosen, as RiskMesh does; before, it followed the
+  computer's language. A language that was chosen is kept.
 - Single sign-on is CoreMesh 0.2's `coremesh.sso` instead of AssuranceMesh's own copy; settings, routes and session
   tokens are as before. CoreMesh is now `coremesh[sql,http,oidc,sso]` 0.2.0.
 

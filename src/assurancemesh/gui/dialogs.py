@@ -1,5 +1,5 @@
-"""The forms: a control and its descriptions, implementations, tests, assessments, control objectives, findings,
-reports and evidence.
+"""The forms: a control and its descriptions, implementations, tests, assessments, control objectives, policies,
+exceptions, findings, reports and evidence.
 What a person concludes is never filled in for them."""
 
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
@@ -16,6 +16,7 @@ from .widgets import (
     CONTROL_STATE,
     DIMENSION,
     EVIDENCE,
+    EXCEPTION_DECISION,
     FINDING_STATE,
     FREQUENCY,
     IMPLEMENTATION_STATE,
@@ -23,6 +24,7 @@ from .widgets import (
     METHOD,
     OBJECTIVE,
     OPINION,
+    POLICY_DECISION,
     REPORT_KIND,
     REPORT_TYPE,
     RESULT,
@@ -591,6 +593,168 @@ class TaskStateForm(Form):
             return self.am.set_task_state(self.task.id, self.state.currentData(), words_of(self.reason))
         return self.am.report_task(self.task.id, words_of(self.done_by) or "", words_of(self.outcome) or "",
                                    self.evidence.ticked(), day_of(self.done_on, tr("Done on")))
+
+
+class PolicyForm(Form):
+    """A new policy with its first version, or what is recorded about one. What it requires: PolicyVersionForm."""
+
+    def __init__(self, parent: Optional[QWidget], am: AssuranceMesh, policy: Any = None):
+        p = self.policy = policy
+        super().__init__(parent, tr("Edit {key}", key=p.key) if p else tr("New policy"), "" if p else tr(
+            "The text itself stays where you keep such documents. The policy is in force when someone else than the "
+            "author has approved it."))
+        self.am = am
+        if p is None:
+            self.key = self.line(tr("Number"), None, tr("e.g. POL-ACCESS"))
+        self.title = self.line(tr("Title"), p.title if p else None)
+        self.owner = self.line(tr("Responsible"), p.owner if p else None)
+        if p is None:
+            self.requires = self.words(tr("What it requires"), height=70)
+            self.reference = self.line(tr("Where the text is kept"), None, tr("a link, or a document and case number"))
+            self.by = self.line(tr("Written by"), me(am))
+        self.refs = self.words(tr("Provisions"), reference_text(p.provisions if p else None),
+                               tr("one on each line, e.g. DORA:2022/2554:Art. 12"), 50)
+        self.objectives = Ticks(70)
+        mine = set((p.objective_ids if p else None) or [])
+        for o in sorted(am.objectives(), key=lambda o: (o.id not in mine, natural(o.key))):
+            if o.state == "ACTIVE" or o.id in mine:
+                self.objectives.offer(f"{o.key} {o.title}", o.id, o.id in mine)
+        self.form.addRow(tr("Control objectives"), self.objectives)
+        self.controls = control_ticks(am, (p.control_ids if p else None) or [])
+        self.form.addRow(tr("Controls that carry it out"), self.controls)
+        if p is not None:
+            self.state = self.pick(tr("State"), CONTROL_STATE, p.state)
+            self.reason = self.line(tr("Why"), None, tr("needed when it is retired or taken up again"))
+        self.notes = self.words(tr("Notes"), p.notes if p else None, height=50)
+
+    def save(self) -> Any:
+        p = self.policy
+        fields: Dict[str, Any] = {
+            "title": words_of(self.title) or "", "owner": words_of(self.owner) or "",
+            "provisions": references(lines_of(self.refs)), "objective_ids": self.objectives.ticked(),
+            "control_ids": self.controls.ticked(), "notes": words_of(self.notes)}
+        if p is None:
+            return self.am.create_policy(
+                words_of(self.key) or "", fields.pop("title"), fields.pop("owner"), words_of(self.requires) or "",
+                words_of(self.reference) or "", words_of(self.by) or "", **fields)
+        for name in ("objective_ids", "control_ids"):
+            if set(fields[name]) == set(getattr(p, name) or []):
+                fields[name] = getattr(p, name)
+        new = changed(p, {**fields, "state": self.state.currentData()})
+        return self.am.update_policy(p.id, words_of(self.reason), **new) if new else p
+
+
+class PolicyVersionForm(Form):
+    def __init__(self, parent: Optional[QWidget], am: AssuranceMesh, policy: Any, version: Any):
+        super().__init__(parent, tr("New version of {key}", key=policy.key), tr(
+            "The version in force stays in force until someone else than the author has approved the new one."))
+        self.am, self.policy, self.version = am, policy, version
+        self.requires = self.words(tr("What it requires"), version.requires)
+        self.reference = self.line(tr("Where the text is kept"), version.reference)
+        self.reason = self.line(tr("Why it changed"))
+        self.by = self.line(tr("Written by"), me(am))
+
+    def save(self) -> Any:
+        said = {"requires": words_of(self.requires) or "", "reference": words_of(self.reference) or ""}
+        if not changed(self.version, said):
+            raise ValueError(tr("The policy is the same as before."))
+        return self.am.revise_policy(self.policy.id, words_of(self.reason) or "", words_of(self.by) or "", **said)
+
+
+class PolicyDecisionForm(Form):
+    """Approves the newest version or sends it back, or says that the one in force was reviewed and still holds."""
+
+    def __init__(self, parent: Optional[QWidget], am: AssuranceMesh, policy: Any, version: Any, waits: bool):
+        super().__init__(parent, tr("Decide on {key}, version {n}", key=policy.key, n=version.number),
+                         tr("Someone else than the author approves it.") if waits else
+                         tr("The version is in force. Say that it was reviewed and still holds, or make a new "
+                            "version."))
+        self.am, self.policy, self.version = am, policy, version
+        for name, text in ((tr("What it requires"), version.requires),
+                           (tr("Where the text is kept"), version.reference), (tr("Written by"), version.written_by)):
+            self.form.addRow(name, label(text))
+        offered = ("APPROVED", "SENT_BACK") if waits else ("CONFIRMED",)
+        self.decision = self.pick(tr("Decision"), {k: POLICY_DECISION[k] for k in offered}, None, tr("Not decided"))
+        self.by = self.line(tr("Decided by"), me(am))
+        self.on = self.line(tr("Decided on"), None, tr("empty for today"))
+        self.start = self.line(tr("In force from"), None, tr("empty for the day it was decided")) if waits else None
+        self.review = self.line(tr("Review again by"), None, tr("a date, e.g. 2026-03-31"))
+        self.comment = self.words(tr("Comment"), None, tr("needed when it is sent back"), 60)
+
+    def save(self) -> Any:
+        if self.decision.currentData() is None:
+            raise ValueError(tr("Choose the decision."))
+        return self.am.decide_policy(
+            self.policy.id, self.version.number, self.decision.currentData(), words_of(self.by) or "",
+            review_by=day_of(self.review, tr("Review again by")),
+            in_force_from=day_of(self.start, tr("In force from")) if self.start is not None else None,
+            comment=words_of(self.comment), decided_on=day_of(self.on, tr("Decided on")))
+
+
+class ExceptionForm(Form):
+    """Asks for an exception from a policy in force, or for more time (`renews`)."""
+
+    def __init__(self, parent: Optional[QWidget], am: AssuranceMesh, policy: Optional[str] = None, renews: Any = None):
+        x = self.renews = renews
+        super().__init__(parent, tr("Renew {key}", key=x.key) if x else tr("New exception"), tr(
+            "It counts when someone else has approved it, and lapses by itself after the last day. It changes no "
+            "conclusion about a control or an objective."))
+        self.am = am
+        in_force = {p["policy"]["id"]: f"{p['key']} {p['title']}" for p in am.policies() if p["in_force"]}
+        self.policy = QComboBox()
+        for key, name in in_force.items():
+            self.policy.addItem(name, key)
+        wanted = x.policy_id if x else policy
+        self.policy.setCurrentIndex(max(0, self.policy.findData(wanted)) if wanted in (None, *in_force) else -1)
+        self.policy.setEnabled(x is None)
+        self.form.addRow(tr("Policy"), self.policy)
+        self.key = self.line(tr("Number"), None, tr("e.g. EXC-2026-01"))
+        self.what = self.words(tr("What is departed from"), x.what if x else None, height=50)
+        self.scope = self.line(tr("Where"), x.scope if x else None, tr("the system, service or place"))
+        self.why = self.words(tr("Why it is needed"), None, height=50)
+        self.risk = self.words(tr("What can go wrong"), x.risk if x else None, height=50)
+        self.measures = self.words(tr("What is done instead"), x.measures if x else None, height=50)
+        self.on = self.line(tr("Asked for on"), None, tr("empty for today"))
+        self.start = self.line(tr("First day"), None, tr("empty for the day it was asked for"))
+        self.until = self.line(tr("Last day"), None, tr("a date, e.g. 2026-03-31"))
+        self.by = self.line(tr("Asked for by"), me(am))
+        self.controls = control_ticks(am, (x.control_ids if x else None) or [])
+        self.form.addRow(tr("Controls it concerns"), self.controls)
+
+    def save(self) -> Any:
+        if self.policy.currentData() is None:
+            raise ValueError(tr("Choose a policy that is in force."))
+        return self.am.request_exception(
+            self.policy.currentData(), words_of(self.key) or "", words_of(self.what) or "", words_of(self.scope) or "",
+            words_of(self.why) or "", day_of(self.until, tr("Last day")), words_of(self.by) or "",
+            starts=day_of(self.start, tr("First day")), measures=words_of(self.measures), risk=words_of(self.risk),
+            control_ids=self.controls.ticked(), renews=self.renews.id if self.renews else None,
+            requested_on=day_of(self.on, tr("Asked for on")))
+
+
+class ExceptionDecisionForm(Form):
+    def __init__(self, parent: Optional[QWidget], am: AssuranceMesh, row: Dict[str, Any]):
+        x, waits = row["exception"], row["state"] == "REQUESTED"
+        super().__init__(parent, tr("Decide on {key}", key=x.key),
+                         tr("Someone else than the one who asked approves it.") if waits else
+                         tr("End it when it is not needed any more, and say how that came about."))
+        self.am, self.exception = am, x
+        for name, text in ((tr("What is departed from"), x.what), (tr("Where"), x.scope),
+                           (tr("Why it is needed"), x.reason), (tr("What can go wrong"), x.risk or tr("Not said")),
+                           (tr("What is done instead"), x.measures or tr("Nothing")), (tr("Last day"), str(x.until)),
+                           (tr("Asked for by"), x.requested_by)):
+            self.form.addRow(name, label(text))
+        offered = ("APPROVED", "REJECTED", "ENDED") if waits else ("ENDED",)
+        self.decision = self.pick(tr("Decision"), {k: EXCEPTION_DECISION[k] for k in offered}, None, tr("Not decided"))
+        self.by = self.line(tr("Decided by"), me(am))
+        self.on = self.line(tr("Decided on"), None, tr("empty for today"))
+        self.comment = self.words(tr("Comment"), None, tr("needed when it is rejected or ended"), 60)
+
+    def save(self) -> Any:
+        if self.decision.currentData() is None:
+            raise ValueError(tr("Choose the decision."))
+        return self.am.decide_exception(self.exception.id, self.decision.currentData(), words_of(self.by) or "",
+                                        words_of(self.comment), decided_on=day_of(self.on, tr("Decided on")))
 
 
 class TaskDecisionForm(Form):

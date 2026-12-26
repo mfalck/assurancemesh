@@ -1,4 +1,5 @@
-"""The pages: controls, control objectives, what needs attention, findings, assurance reports and evidence."""
+"""The pages: controls, control objectives, policies and exceptions, what needs attention, findings, assurance
+reports and evidence."""
 
 import datetime as dt
 import html
@@ -35,6 +36,7 @@ from .widgets import (
     CONTROL_STATE,
     DIMENSION,
     EVIDENCE,
+    EXCEPTION_DECISION,
     FINDING_STATE,
     FREQUENCY,
     IMPLEMENTATION_STATE,
@@ -42,6 +44,9 @@ from .widgets import (
     METHOD,
     OBJECTIVE,
     OPINION,
+    POLICY_DECISION,
+    POLICY_EXCEPTION,
+    POLICY_VERSION,
     REPORT_KIND,
     REPORT_TYPE,
     RESULT,
@@ -63,6 +68,7 @@ from .widgets import (
 
 DONE = ("VERIFIED", "CLOSED")                 # a finding that is no longer open
 WARN = "#b45309"
+COUNTS = ("REQUESTED", "APPROVED", "IN_FORCE")       # an exception that is asked for, or counts now or later
 PLACED = {"scope": "Where", "service": "Service", "supplier": "Supplier", "environment": "Environment",
           "function": "Function", "description": "How", "owner": "Owner", "operator": "Performed by",
           "assessor": "Assessed by", "state": "State", "implemented_on": "Implemented on"}
@@ -106,6 +112,12 @@ def wording(text: Optional[str]) -> str:
 
 def noted(text: str, colour: str = "#64748b") -> str:
     return f'<p style="color:{colour}; margin:2px 0">{html.escape(text)}</p>'
+
+
+def exception_line(x: Dict[str, Any]) -> str:
+    e = x["exception"]
+    return tr("{key}: {what} ({state}, last day {date})", key=x["key"], what=" ".join(e.what.split()),
+              state=tr(POLICY_EXCEPTION[x["state"]]).lower(), date=e.until)
 
 
 def period(x: Any) -> str:
@@ -321,6 +333,7 @@ class ControlsPage(ListPage):
                    (tr("State"), tr(CONTROL_STATE[c.state]) if c.state != "ACTIVE" else None),
                    (tr("References"), ", ".join(dialogs.reference_text(c.framework_refs).splitlines())),
                    (tr("Serves the objectives"), ", ".join(f"{o.key} {o.title}" for o in d["objectives"])),
+                   (tr("Carries out the policies"), ", ".join(f"{p.key} {p.title}" for p in d["policies"])),
                    (tr("Notes"), c.notes)])]
         for name, x in status["dimensions"].items():
             out += [heading(tr(DIMENSION[name])), noted(tr(CONCLUSION[x["conclusion"]]), "#111827")]
@@ -358,7 +371,9 @@ class ControlsPage(ListPage):
             out += [noted(" · ".join(x for x in said if x), "#b91c1c" if t.result == "FAILED" else "#111827"),
                     wording(t.description)]
         findings = [f"{f.key} {f.title} ({tr(FINDING_STATE[f.state])})" for f in d["findings"]]
-        for name, lines in ((tr("Findings"), findings), (tr("Reports"), [r.title for r in d["reports"]])):
+        excepted = [exception_line(x) for x in d["exceptions"] if x["state"] in COUNTS or x["state"] == "EXPIRED"]
+        for name, lines in ((tr("Policy exceptions"), excepted), (tr("Findings"), findings),
+                            (tr("Reports"), [r.title for r in d["reports"]])):
             if lines:
                 out += [heading(name), *map(wording, lines)]
         current = {x.get("assessment_id") for x in status["dimensions"].values()}
@@ -536,6 +551,177 @@ class ObjectivesPage(ListPage):
 
     def assess(self) -> None:
         self.ask(dialogs.ObjectiveAssessmentForm(self, self.am, self.shown["objective"], self.shown))
+
+
+# -- policies and exceptions -------------------------------------------------------------------------------------
+
+class PoliciesPage(ListPage):
+    def __init__(self, am: AssuranceMesh):
+        self.state = choice({**CONTROL_STATE, "ALL": "Active and retired"}, "ACTIVE")
+        super().__init__(
+            am, tr("Policies"), tr("What the organisation has decided to require, which version is in force, and when "
+                                   "it is to be reviewed."),
+            [tr("Number"), tr("Title"), tr("In force"), tr("Newest version"), tr("Review again by"),
+             tr("Exceptions from it"), tr("Responsible")],
+            tr("Search number, title, responsible and what it requires"), [self.state],
+            (tr("New policy"), lambda: self.add(dialogs.PolicyForm(self, self.am))),
+            [(tr("Decide…"), self.decide), (tr("New version…"), self.revise), (tr("Edit…"), self.edit),
+             (tr("New exception…"), self.exception)])
+        self.shown: Dict[str, Any] = {}
+
+    def read(self) -> List[Any]:
+        return sorted(self.am.policies(), key=lambda x: natural(x["key"]))
+
+    def id_of(self, row: Any) -> str:
+        return str(row["policy"]["id"])
+
+    def words(self, row: Any) -> str:
+        return f"{row['key']} {row['title']} {row['owner']} {row['requires'] or ''}"
+
+    def fits(self, row: Any) -> bool:
+        return self.state.currentData() in ("ALL", row["state"])
+
+    def cells(self, row: Any) -> List[Tuple[Any, str]]:
+        active, newest = row["state"] == "ACTIVE", row["newest_state"]
+        return [(row["key"], ""), (row["title"] if active else f"{row['title']} ({tr('retired')})", ""),
+                (tr("Version {n}", n=row["in_force"]) if row["in_force"] else tr("No"),
+                 "good" if row["in_force"] else "bad" if active else "quiet"),
+                (f"{row['newest']}: {tr(POLICY_VERSION[newest])}", COLOUR.get(newest, "")),
+                (row["review_by"], "bad" if row["review_overdue"] else ""), (len(row["exceptions"]) or "", ""),
+                (row["owner"], "")]
+
+    def describe(self, row: Any) -> str:
+        d = self.shown = self.am.policy(self.id_of(row))
+        p, x = d["policy"], d["status"]
+        objectives = {o.id: f"{o.key} {o.title}" for o in self.am.objectives()}
+        controls = {c.id: f"{c.key} {c.title}" for c in self.am.controls()}
+        out = [title_of(f"{p.key} {p.title}"), listing([
+            (tr("Responsible"), p.owner), (tr("Review again by"), x["review_by"]),
+            (tr("Provisions"), ", ".join(dialogs.reference_text(p.provisions).splitlines())),
+            (tr("State"), tr(CONTROL_STATE[p.state]) if p.state != "ACTIVE" else None), (tr("Notes"), p.notes)])]
+        if x["in_force"] is None and p.state == "ACTIVE":
+            out.append(noted(tr("No version is in force."), WARN))
+        if x["review_overdue"]:
+            out.append(noted(tr("It is past the day it was to be reviewed."), WARN))
+        for v in reversed(d["versions"]):
+            of = v["version"]
+            out += [heading(tr("Version {n}", n=of.number) + f": {tr(POLICY_VERSION[v['state']])}"),
+                    wording(of.requires), listing([(tr("Where the text is kept"), of.reference),
+                                                   (tr("Written by"), of.written_by),
+                                                   (tr("Changed because"), of.change_reason)])]
+            for a in v["decisions"]:
+                out += [noted(f"{tr(POLICY_DECISION[a.decision])}: {a.decided_by}, {a.decided_on}", "#111827"),
+                        wording(a.comment), listing([(tr("In force from"), a.in_force_from),
+                                                     (tr("Review again by"), a.review_by)])]
+        for name, ids, names in ((tr("Control objectives"), p.objective_ids, objectives),
+                                 (tr("Controls that carry it out"), p.control_ids, controls)):
+            out += [heading(name), *([wording(names.get(i, i)) for i in ids] if ids else [noted(tr("None yet."))])]
+        if d["exceptions"]:
+            out += [heading(tr("Policy exceptions")), *(wording(exception_line(e)) for e in d["exceptions"])]
+        return "".join(out)
+
+    def show_chosen(self) -> None:
+        super().show_chosen()
+        x = self.chosen()
+        if x is not None and self.buttons[0].isEnabled():
+            active = x["state"] == "ACTIVE"
+            for b, on in zip(self.buttons, (active and (x["newest_state"] == "WAITING" or x["in_force"] is not None),
+                                            active, True, x["in_force"] is not None), strict=True):
+                b.setEnabled(on)
+
+    def decide(self) -> None:
+        """The newest version when it waits, otherwise the one in force."""
+        x = self.shown["status"]
+        waits = x["newest_state"] == "WAITING"
+        n = x["newest"] if waits else x["in_force"]
+        self.ask(dialogs.PolicyDecisionForm(self, self.am, self.shown["policy"],
+                                            self.shown["versions"][n - 1]["version"], waits))
+
+    def revise(self) -> None:
+        self.ask(dialogs.PolicyVersionForm(self, self.am, self.shown["policy"], self.shown["versions"][-1]["version"]))
+
+    def edit(self) -> None:
+        self.ask(dialogs.PolicyForm(self, self.am, self.shown["policy"]))
+
+    def exception(self) -> None:
+        made = self.ask(dialogs.ExceptionForm(self, self.am, self.shown["policy"].id))
+        if made is not None:
+            self.open_item.emit("exception", made.id)
+
+
+class ExceptionsPage(ListPage):
+    def __init__(self, am: AssuranceMesh):
+        self.state = choice({"OPEN_ALL": "Not finished", **POLICY_EXCEPTION, "ALL": "All states"}, "OPEN_ALL")
+        self.controls: Dict[str, str] = {}
+        super().__init__(
+            am, tr("Policy exceptions"), tr("Where a policy is departed from for a time, why, and what is done "
+                                            "instead."),
+            [tr("Number"), tr("What is departed from"), tr("Policy"), tr("Where"), tr("State"), tr("Last day"),
+             tr("Asked for by")],
+            tr("Search number, wording, policy, place and control"), [self.state],
+            (tr("New exception"), lambda: self.add(dialogs.ExceptionForm(self, self.am))),
+            [(tr("Decide…"), self.decide), (tr("Renew…"), self.renew), (tr("Open the policy"), self.open_policy)])
+
+    def read(self) -> List[Any]:
+        self.controls = {c.id: f"{c.key} {c.title}" for c in self.am.controls()}
+        return sorted(self.am.exceptions(), key=lambda x: natural(x["key"]))
+
+    def id_of(self, row: Any) -> str:
+        return str(row["exception"].id)
+
+    def words(self, row: Any) -> str:
+        x = row["exception"]
+        return " ".join([row["key"], x.what, x.scope, x.requested_by, row["policy"]["key"], row["policy"]["title"],
+                         *(self.controls.get(c, "") for c in x.control_ids or [])])
+
+    def fits(self, row: Any) -> bool:
+        wanted, state = self.state.currentData(), row["state"]
+        return wanted in ("ALL", state) or (wanted == "OPEN_ALL" and (
+            state in COUNTS or (state == "EXPIRED" and not row["renewed_by"])))
+
+    def cells(self, row: Any) -> List[Tuple[Any, str]]:
+        x, state = row["exception"], row["state"]
+        return [(row["key"], ""), (" ".join(x.what.split()), ""), (row["policy"]["key"], ""), (x.scope, ""),
+                (tr(POLICY_EXCEPTION[state]), COLOUR.get(state, "")), (x.until, "bad" if state == "EXPIRED" else ""),
+                (x.requested_by, "")]
+
+    def describe(self, row: Any) -> str:
+        x, p = row["exception"], row["policy"]
+        earlier = next((r["key"] for r in self.rows if r["exception"].id == x.renews_id), None)
+        out = [title_of(row["key"]), wording(x.what), listing([
+            (tr("State"), tr(POLICY_EXCEPTION[row["state"]])),
+            (tr("Policy"), f"{p['key']} {p['title']}, " + tr("Version {n}", n=row["version"]).lower()),
+            (tr("Where"), x.scope), (tr("First day"), x.starts), (tr("Last day"), x.until), (tr("Renews"), earlier),
+            (tr("Renewed by"), row["renewed_by"]),
+            (tr("Controls it concerns"), ", ".join(self.controls.get(c, c) for c in x.control_ids or []))])]
+        if row["state"] == "EXPIRED" and not row["renewed_by"]:
+            out.append(noted(tr("The last day has passed. End it if the policy is followed now, or ask for more time."),
+                             WARN))
+        if row["state"] in COUNTS and not row["on_current_version"]:
+            out.append(noted(tr("It was asked for under an earlier version of the policy."), WARN))
+        out += [heading(tr("Why it is needed")), wording(x.reason), noted(f"{x.requested_by}, {x.requested_on}"),
+                heading(tr("What can go wrong")), wording(x.risk) or noted(tr("Not said"), WARN),
+                heading(tr("What is done instead")), wording(x.measures) or noted(tr("Nothing"), WARN)]
+        for d in row["decisions"]:
+            out += [heading(tr(EXCEPTION_DECISION[d.decision])), wording(d.comment),
+                    noted(f"{d.decided_by}, {d.decided_on}")]
+        return "".join(out)
+
+    def show_chosen(self) -> None:
+        super().show_chosen()
+        x = self.chosen()
+        if x is not None and self.buttons[0].isEnabled():
+            self.buttons[0].setEnabled(x["state"] not in ("REJECTED", "ENDED"))
+            self.buttons[1].setEnabled(x["state"] in ("IN_FORCE", "EXPIRED") and not x["renewed_by"])
+
+    def decide(self) -> None:
+        self.ask(dialogs.ExceptionDecisionForm(self, self.am, self.chosen()))
+
+    def renew(self) -> None:
+        self.add(dialogs.ExceptionForm(self, self.am, renews=self.chosen()["exception"]))
+
+    def open_policy(self) -> None:
+        self.open_item.emit("policy", self.chosen()["policy"]["id"])
 
 
 # -- findings ---------------------------------------------------------------------------------------------------
@@ -882,11 +1068,19 @@ ATTENTION: Tuple[Tuple[str, str, str, str, bool], ...] = (
     ("objectives_overdue", "Control objective to be assessed again", "objective", "", True),
     ("findings_overdue", "Finding past its deadline", "finding", "due", True),
     ("tasks_overdue", "Task past its deadline", "task", "due", True),
+    ("exceptions_expired", "Policy exception past its last day", "exception", "until", True),
+    ("policies_review_overdue", "Policy to be reviewed again", "policy", "review_by", True),
+    ("policies_not_in_force", "Policy sent back and not in force", "policy", "", True),
     ("acceptances_expired", "Accepted risk past its date", "finding", "", True),
     ("reviews_overdue", "Control to be assessed again", "control", "", True),
     ("reports_expired", "Report expired", "report", "expires", True),
     ("evidence_expired", "Evidence expired", "evidence", "", True),
     ("tasks_to_approve", "Task done, waiting for approval", "task", "due", False),
+    ("policies_to_approve", "Policy waiting for approval", "policy", "", False),
+    ("exceptions_to_approve", "Policy exception waiting for approval", "exception", "until", False),
+    ("exceptions_soon", "Policy exception ends soon", "exception", "until", False),
+    ("policies_review_soon", "Policy to be reviewed soon", "policy", "review_by", False),
+    ("exceptions_on_an_older_version", "Exception from an earlier version of the policy", "exception", "until", False),
     ("tasks_soon", "Task due soon", "task", "due", False),
     ("findings_soon", "Finding due soon", "finding", "due", False),
     ("missing_periods", "Period without proof", "control", "lacks", False),
@@ -1296,6 +1490,7 @@ class FindingsImportPage(WorkbookPage):
 
 PAGES: Tuple[Tuple[str, str, Callable[[AssuranceMesh], Page]], ...] = (
     ("control", "Controls", ControlsPage), ("objective", "Control objectives", ObjectivesPage),
+    ("policy", "Policies", PoliciesPage), ("exception", "Policy exceptions", ExceptionsPage),
     ("attention", "Needs attention", AttentionPage),
     ("finding", "Findings", FindingsPage), ("task", "Tasks", TasksPage),
     ("report", "Reports", ReportsPage), ("evidence", "Evidence", EvidencePage),

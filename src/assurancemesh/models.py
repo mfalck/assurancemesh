@@ -10,6 +10,8 @@ Rules the model keeps:
   is the current one; the earlier ones stay as history.
 - A control objective says what must be achieved, as a target that can be measured. That a measurement reaches the
   target, or that its controls work, does not make it met: a person concludes that.
+- A policy is in force, and an exception from it counts, only when someone else than its author approved it. An
+  exception has a last day, and changes no conclusion.
 - Nothing here knows contracts or risks. Services and suppliers are references to ContractMesh
   (app, type, id, label); RiskMesh reads the controls' status over the API.
 - Every insert, update and delete is in the audit log, in the same transaction (coremesh.sql).
@@ -68,6 +70,8 @@ OPINIONS = ("UNQUALIFIED", "QUALIFIED", "ADVERSE", "DISCLAIMER", "NOT_APPLICABLE
 EVIDENCE_STATES = ("REGISTERED", "REVIEWED", "SUPPORTS_CONTROL", "INSUFFICIENT")
 OBJECTIVE_CONCLUSIONS = ("MET", "PARTIALLY_MET", "NOT_MET", "INSUFFICIENT_EVIDENCE")
 COMPARISONS = ("AT_LEAST", "AT_MOST")
+POLICY_DECISIONS = ("APPROVED", "SENT_BACK", "CONFIRMED")
+EXCEPTION_DECISIONS = ("APPROVED", "REJECTED", "ENDED")
 STATEMENT_KINDS = ("FACT", "ASSUMPTION", "JUDGEMENT", "UNVERIFIED")
 
 
@@ -127,6 +131,77 @@ class ObjectiveAssessment(Audited, Base):
     assessed_by: Mapped[str] = mapped_column(String(200))
     assessed_on: Mapped[dt.date] = mapped_column(Date)
     review_by: Mapped[Optional[dt.date]] = mapped_column(Date)
+
+
+# -- policies ------------------------------------------------------------------------------------------------
+
+class Policy(Audited, Base):
+    """A policy, who answers for it, and the objectives and controls that carry it out. What it requires is in its
+    versions; the text itself stays where the organisation keeps such documents."""
+    __tablename__ = "policies"
+    key: Mapped[str] = mapped_column(String(60), unique=True)         # e.g. "POL-ACCESS"
+    title: Mapped[str] = mapped_column(String(300))
+    owner: Mapped[str] = mapped_column(String(200))
+    provisions: Mapped[List[Dict[str, Any]]] = mapped_column(default=list)   # [{"framework", "version", "ref"}]
+    objective_ids: Mapped[List[str]] = mapped_column(default=list)
+    control_ids: Mapped[List[str]] = mapped_column(default=list)
+    state: Mapped[str] = mapped_column(String(20), default="ACTIVE")
+    notes: Mapped[Optional[str]] = mapped_column(Text)
+
+
+class PolicyVersion(Audited, Base):
+    """What the policy requires, where that text is, and who wrote it. Never changed: a change is a new version."""
+    __tablename__ = "policy_versions"
+    __table_args__ = (UniqueConstraint("policy_id", "number"),)
+    policy_id: Mapped[str] = mapped_column(ForeignKey("policies.id"))
+    number: Mapped[int] = mapped_column(Integer)
+    requires: Mapped[str] = mapped_column(Text)
+    reference: Mapped[str] = mapped_column(String(500))                # where the text is kept
+    written_by: Mapped[str] = mapped_column(String(200))
+    written_account: Mapped[Optional[str]] = mapped_column(String(300))    # who recorded it, where there is a login
+    change_reason: Mapped[Optional[str]] = mapped_column(Text)
+
+
+class PolicyDecision(Audited, Base):
+    """That a version was approved or sent back, or was reviewed and still holds (CONFIRMED). Never changed."""
+    __tablename__ = "policy_decisions"
+    version_id: Mapped[str] = mapped_column(ForeignKey("policy_versions.id"))
+    decision: Mapped[str] = mapped_column(String(20))
+    decided_by: Mapped[str] = mapped_column(String(200))
+    decided_on: Mapped[dt.date] = mapped_column(Date)
+    in_force_from: Mapped[Optional[dt.date]] = mapped_column(Date)
+    review_by: Mapped[Optional[dt.date]] = mapped_column(Date)
+    comment: Mapped[Optional[str]] = mapped_column(Text)
+
+
+class PolicyException(Audited, Base):
+    """What is departed from, where, why and until when. Never changed: more time is a new one that renews it."""
+    __tablename__ = "policy_exceptions"
+    key: Mapped[str] = mapped_column(String(60), unique=True)
+    policy_id: Mapped[str] = mapped_column(ForeignKey("policies.id"))
+    version_id: Mapped[str] = mapped_column(ForeignKey("policy_versions.id"))
+    what: Mapped[str] = mapped_column(Text)
+    scope: Mapped[str] = mapped_column(String(300))
+    reason: Mapped[str] = mapped_column(Text)
+    measures: Mapped[Optional[str]] = mapped_column(Text)              # what is done instead
+    risk: Mapped[Optional[str]] = mapped_column(Text)                  # what can go wrong meanwhile
+    control_ids: Mapped[List[str]] = mapped_column(default=list)       # the controls it concerns
+    starts: Mapped[dt.date] = mapped_column(Date)
+    until: Mapped[dt.date] = mapped_column(Date)                       # the last day it counts
+    requested_by: Mapped[str] = mapped_column(String(200))
+    requested_on: Mapped[dt.date] = mapped_column(Date)
+    requested_account: Mapped[Optional[str]] = mapped_column(String(300))
+    renews_id: Mapped[Optional[str]] = mapped_column(ForeignKey("policy_exceptions.id"))
+
+
+class ExceptionDecision(Audited, Base):
+    """That the exception was approved or rejected, or ended because it is no longer needed. Never changed."""
+    __tablename__ = "policy_exception_decisions"
+    exception_id: Mapped[str] = mapped_column(ForeignKey("policy_exceptions.id"))
+    decision: Mapped[str] = mapped_column(String(20))
+    decided_by: Mapped[str] = mapped_column(String(200))
+    decided_on: Mapped[dt.date] = mapped_column(Date)
+    comment: Mapped[Optional[str]] = mapped_column(Text)
 
 
 # -- controls -------------------------------------------------------------------------------------------------

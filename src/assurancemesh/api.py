@@ -232,6 +232,60 @@ def create_app(am: AssuranceMesh, *, open_without_token: bool = False, allowed_h
         return as_dict(am.assess_objective(objective, _pop(b, "conclusion"), _pop(b, "rationale"),
                                            _pop(b, "assessed_by"), **b))
 
+    # -- policies and exceptions ---------------------------------------------------------------------------
+
+    @v1.get("/policies")
+    @needs("viewer")
+    def list_policies(q: Optional[str] = None) -> Any:
+        return as_dict(am.policies(q))
+
+    @v1.post("/policies", status_code=201)
+    @needs("editor")
+    def create_policy(body: Dict[str, Any] = Body(...)) -> Any:
+        b = dict(body)
+        return as_dict(am.create_policy(_pop(b, "key"), _pop(b, "title"), _pop(b, "owner"), _pop(b, "requires"),
+                                        _pop(b, "reference"), _pop(b, "written_by"), **b))
+
+    @v1.get("/policies/{policy}")
+    @needs("viewer")
+    def get_policy(policy: str) -> Any:
+        return as_dict(am.policy(policy))
+
+    @v1.patch("/policies/{policy}")
+    @needs("editor")
+    def update_policy(policy: str, body: Dict[str, Any] = Body(...)) -> Any:
+        return as_dict(am.update_policy(policy, am.caller.reason, **body))
+
+    @v1.post("/policies/{policy}/versions", status_code=201)
+    @needs("editor")
+    def revise_policy(policy: str, body: Dict[str, Any] = Body(...)) -> Any:
+        b = dict(body)
+        return as_dict(am.revise_policy(policy, _pop(b, "reason"), _pop(b, "written_by"), **b))
+
+    @v1.post("/policies/{policy}/decisions", status_code=201)
+    @needs("editor")
+    def decide_policy(policy: str, body: Dict[str, Any] = Body(...)) -> Any:
+        b = dict(body)
+        return as_dict(am.decide_policy(policy, _pop(b, "version"), _pop(b, "decision"), _pop(b, "decided_by"), **b))
+
+    @v1.post("/policies/{policy}/exceptions", status_code=201)
+    @needs("editor")
+    def request_exception(policy: str, body: Dict[str, Any] = Body(...)) -> Any:
+        b = dict(body)
+        return as_dict(am.request_exception(policy, _pop(b, "key"), _pop(b, "what"), _pop(b, "scope"),
+                                            _pop(b, "reason"), _pop(b, "until"), _pop(b, "requested_by"), **b))
+
+    @v1.get("/exceptions")
+    @needs("viewer")
+    def list_exceptions(policy: Optional[str] = None, control: Optional[str] = None) -> Any:
+        return as_dict(am.exceptions(policy, control))
+
+    @v1.post("/exceptions/{exception}/decisions", status_code=201)
+    @needs("editor")
+    def decide_exception(exception: str, body: Dict[str, Any] = Body(...)) -> Any:
+        b = dict(body)
+        return as_dict(am.decide_exception(exception, _pop(b, "decision"), _pop(b, "decided_by"), **b))
+
     # -- findings, reports, evidence ------------------------------------------------------------------------
 
     @v1.get("/findings")
