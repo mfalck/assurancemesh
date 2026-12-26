@@ -9,10 +9,9 @@ tests/test_gui.py reads the code and fails when a text has no Danish.
 """
 
 import json
-import locale
 import re
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Tuple
 
 LANGUAGES = {"da": "Dansk", "en": "English"}
 _language = "en"
@@ -67,12 +66,9 @@ def _settings() -> Any:
 
 
 def stored_language() -> str:
-    """The one chosen before, or the computer's."""
+    """The one chosen before, or English."""
     stored = _settings().value("language")
-    if stored in LANGUAGES:
-        return str(stored)
-    own: Optional[str] = locale.getlocale()[0]
-    return "da" if (own or "").lower().startswith("da") else "en"
+    return str(stored) if stored in LANGUAGES else "en"
 
 
 def store_language(code: str) -> None:

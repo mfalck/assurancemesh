@@ -24,6 +24,7 @@ from assurancemesh import (  # noqa: E402
     import_findings,
     import_report,
     models,
+    policies,
     report_pdf,
     service,
     sheets,
@@ -31,7 +32,8 @@ from assurancemesh import (  # noqa: E402
 from assurancemesh.gui import dialogs, i18n, pages, widgets  # noqa: E402
 from assurancemesh.gui.app import MainWindow  # noqa: E402
 
-CONTROLS, OBJECTIVES, ATTENTION, FINDINGS, TASKS, REPORTS, EVIDENCE, IMPORT, IMPORT_FINDINGS = range(9)
+(CONTROLS, OBJECTIVES, POLICIES, EXCEPTIONS, ATTENTION, FINDINGS, TASKS, REPORTS, EVIDENCE, IMPORT,
+ IMPORT_FINDINGS) = range(11)
 OE = "OPERATING_EFFECTIVENESS"
 
 
@@ -95,6 +97,9 @@ NAMES = {"CONCLUSION": models.CONCLUSIONS, "DIMENSION": models.DIMENSIONS, "KIND
          "EVIDENCE": (*models.EVIDENCE_STATES, "EXPIRED"), "STATEMENT": models.STATEMENT_KINDS,
          "OBJECTIVE": ("NOT_ASSESSED", *models.OBJECTIVE_CONCLUSIONS), "COMPARISON": models.COMPARISONS,
          "TASK_STATE": models.TASK_STATES, "TASK_DECISION": models.TASK_DECISIONS,
+         "POLICY_DECISION": models.POLICY_DECISIONS, "EXCEPTION_DECISION": models.EXCEPTION_DECISIONS,
+         "POLICY_VERSION": ("IN_FORCE", "WAITING", "APPROVED", "SENT_BACK", "SUPERSEDED", "NOT_APPROVED"),
+         "POLICY_EXCEPTION": ("REQUESTED", "APPROVED", "IN_FORCE", "EXPIRED", "REJECTED", "ENDED"),
          "ACCEPTANCE": ("INTERNAL", "CUSTOMER", "REGULATORY")}
 
 
@@ -127,7 +132,7 @@ def test_every_refusal_of_the_service_has_a_danish_text(said):
     i18n.set_language("da")
     messages = []
     trees = [ast.parse(Path(m.__file__).read_text(encoding="utf-8")) for m in (
-        service, sheets, import_controls, import_findings, import_report, report_pdf)]
+        service, policies, sheets, import_controls, import_findings, import_report, report_pdf)]
     for n in (n for tree in trees for n in ast.walk(tree)):
         said_of_a_row = (isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "append"
                          and getattr(n.func.value, "attr", getattr(n.func.value, "id", "")) in (
@@ -663,3 +668,45 @@ def test_an_objective_is_opened_from_what_needs_attention(window, am, control): 
     page.open_chosen()
     assert window.stack.currentIndex() == OBJECTIVES and window.pages[OBJECTIVES].table.key() == o.id
     assert cells(window.pages[OBJECTIVES].table, 5) == ["None"]
+
+
+def test_a_policy_from_new_to_in_force_and_its_exception(window, am, control, said):  # noqa: F811
+    page = window.pages[POLICIES]
+    form = dialogs.PolicyForm(window, am)
+    tick(form.controls, control.id)
+    p = fill(form, key="POL-1", title="Access", owner="Ida", requires="MFA for all", reference="case 17", by="Ida")
+    text = shown(window, POLICIES, p.id)
+    assert "No version is in force" in text and "Waiting for approval" in text and "case 17" in text
+    assert "POL-1 Access" in shown(window, CONTROLS, control.id)
+    assert [b.isEnabled() for b in page.buttons] == [True, True, True, False]              # nothing to be excepted from
+
+    def decide(waits, **values):
+        d = am.policy(p.id)
+        return fill(dialogs.PolicyDecisionForm(window, am, d["policy"], d["versions"][-1]["version"], waits), **values)
+    assert decide(True, decision="APPROVED", by="Ida", review="2999-01-01") is None and "own work" in said.pop()
+    decide(True, decision="APPROVED", by="Bo", review="2999-01-01")
+    assert "In force from" in shown(window, POLICIES, p.id) and page.buttons[3].isEnabled()
+    assert fill(dialogs.PolicyVersionForm(window, am, p, am.policy(p.id)["versions"][0]["version"]),
+                reason="x") is None and "same as before" in said.pop()
+
+    form = dialogs.ExceptionForm(window, am, p.id)
+    tick(form.controls, control.id)
+    x = fill(form, key="EXC-1", what="No MFA", scope="Old system", why="It cannot", until="2998-01-01", by="Ida")
+    text = shown(window, EXCEPTIONS, x.id)
+    assert "Waiting for approval" in text and "Nothing" in text                            # what is done instead
+    assert "EXC-1: No MFA" in shown(window, CONTROLS, control.id)
+    assert fill(dialogs.ExceptionDecisionForm(window, am, am.exceptions()[0]), decision="APPROVED", by="Bo")
+    window.pages[EXCEPTIONS].refresh()
+    assert cells(window.pages[EXCEPTIONS].table, 4) == ["In force"]
+    new = dialogs.ExceptionForm(window, am, renews=am.exceptions()[0]["exception"])
+    assert new.controls.ticked() == [control.id] and not new.policy.isEnabled() and new.why.toPlainText() == ""
+    assert fill(new, key="EXC-2", why="Still", until="2999-01-01").renews_id == x.id and said == []
+    assert "EXC-1" in shown(window, EXCEPTIONS, am.exceptions()[1]["exception"].id)
+
+
+def test_the_program_is_in_english_until_another_language_is_chosen(monkeypatch):
+    stored = {}
+    monkeypatch.setattr(i18n, "_settings", lambda: type("S", (), {"value": staticmethod(stored.get)}))
+    assert i18n.stored_language() == "en"
+    stored["language"] = "da"
+    assert i18n.stored_language() == "da"

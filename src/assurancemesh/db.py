@@ -26,9 +26,14 @@ audit_sql.keep_history(AuditedSession, {
     models.Measurement: set(),
     models.ObjectiveAssessment: set(),
     models.TaskDecision: set(),
+    models.PolicyVersion: set(),
+    models.PolicyDecision: set(),
+    models.PolicyException: set(),
+    models.ExceptionDecision: set(),
 }, never_deleted=(models.ControlVersion, models.ControlTest, models.Assessment, models.EvidenceReview,
                   models.EvidenceCorrection, models.ObjectiveVersion, models.Measurement,
-                  models.ObjectiveAssessment, models.TaskDecision))
+                  models.ObjectiveAssessment, models.TaskDecision, models.PolicyVersion, models.PolicyDecision,
+                  models.PolicyException, models.ExceptionDecision))
 
 
 def prepare(engine: Any) -> None:
