@@ -12,6 +12,7 @@ Rules the model keeps:
   target, or that its controls work, does not make it met: a person concludes that.
 - A policy is in force, and an exception from it counts, only when someone else than its author approved it. An
   exception has a last day, and changes no conclusion.
+- A rule is worked out from what is recorded (rules.py). Its answer is met, not met or unknown, and concludes nothing.
 - Nothing here knows contracts or risks. Services and suppliers are references to ContractMesh
   (app, type, id, label); RiskMesh reads the controls' status over the API.
 - Every insert, update and delete is in the audit log, in the same transaction (coremesh.sql).
@@ -72,6 +73,8 @@ OBJECTIVE_CONCLUSIONS = ("MET", "PARTIALLY_MET", "NOT_MET", "INSUFFICIENT_EVIDEN
 COMPARISONS = ("AT_LEAST", "AT_MOST")
 POLICY_DECISIONS = ("APPROVED", "SENT_BACK", "CONFIRMED")
 EXCEPTION_DECISIONS = ("APPROVED", "REJECTED", "ENDED")
+RULE_KINDS = ("FINDINGS_OPEN", "PROOF_AGE", "TEST_AGE", "REPORT_AGE", "OBJECTIVE_TARGET")
+RULE_OUTCOMES = ("MET", "NOT_MET", "UNKNOWN")
 STATEMENT_KINDS = ("FACT", "ASSUMPTION", "JUDGEMENT", "UNVERIFIED")
 
 
@@ -202,6 +205,46 @@ class ExceptionDecision(Audited, Base):
     decided_by: Mapped[str] = mapped_column(String(200))
     decided_on: Mapped[dt.date] = mapped_column(Date)
     comment: Mapped[Optional[str]] = mapped_column(Text)
+
+
+# -- rules that are checked automatically ----------------------------------------------------------------------
+
+class Rule(Audited, Base):
+    """Something that must hold all the time and can be worked out from what is recorded. Its limits are in its
+    versions; what it answers is worked out (rules.py) and never typed."""
+    __tablename__ = "rules"
+    key: Mapped[str] = mapped_column(String(60), unique=True)         # e.g. "RULE-PATCH-01"
+    title: Mapped[str] = mapped_column(String(300))
+    kind: Mapped[str] = mapped_column(String(20))
+    owner: Mapped[str] = mapped_column(String(200))                    # who looks into it when it is not met
+    why: Mapped[Optional[str]] = mapped_column(Text)                   # what it is there for
+    state: Mapped[str] = mapped_column(String(20), default="ACTIVE")
+    notes: Mapped[Optional[str]] = mapped_column(Text)
+
+
+class RuleVersion(Audited, Base):
+    """The rule's limits and what it is about. Never changed: another limit is a new version."""
+    __tablename__ = "rule_versions"
+    __table_args__ = (UniqueConstraint("rule_id", "number"),)
+    rule_id: Mapped[str] = mapped_column(ForeignKey("rules.id"))
+    number: Mapped[int] = mapped_column(Integer)
+    days: Mapped[int] = mapped_column(Integer)
+    severity: Mapped[Optional[str]] = mapped_column(String(10))        # findings: this severity or worse
+    fresh_days: Mapped[Optional[int]] = mapped_column(Integer)         # findings: how old the newest look may be
+    control_ids: Mapped[List[str]] = mapped_column(default=list)
+    objective_id: Mapped[Optional[str]] = mapped_column(ForeignKey("control_objectives.id"))
+    change_reason: Mapped[Optional[str]] = mapped_column(Text)
+
+
+class RuleCheck(Audited, Base):
+    """What a rule answered on a day, and why. Never changed."""
+    __tablename__ = "rule_checks"
+    rule_id: Mapped[str] = mapped_column(ForeignKey("rules.id"))
+    version_id: Mapped[str] = mapped_column(ForeignKey("rule_versions.id"))
+    outcome: Mapped[str] = mapped_column(String(10))
+    reasons: Mapped[List[Dict[str, Any]]] = mapped_column(default=list)      # [{"code", "what", ...}]
+    checked_on: Mapped[dt.date] = mapped_column(Date)
+    checked_by: Mapped[str] = mapped_column(String(300))
 
 
 # -- controls -------------------------------------------------------------------------------------------------

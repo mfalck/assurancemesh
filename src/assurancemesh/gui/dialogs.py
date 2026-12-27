@@ -28,6 +28,7 @@ from .widgets import (
     REPORT_KIND,
     REPORT_TYPE,
     RESULT,
+    RULE_KIND,
     SEVERITY,
     SOURCE,
     STATEMENT,
@@ -593,6 +594,94 @@ class TaskStateForm(Form):
             return self.am.set_task_state(self.task.id, self.state.currentData(), words_of(self.reason))
         return self.am.report_task(self.task.id, words_of(self.done_by) or "", words_of(self.outcome) or "",
                                    self.evidence.ticked(), day_of(self.done_on, tr("Done on")))
+
+
+class RuleForm(Form):
+    """A new rule, or what is recorded about one, or with `version` new limits for it."""
+
+    def __init__(self, parent: Optional[QWidget], am: AssuranceMesh, rule: Any = None, version: Any = None):
+        r, v = self.rule, self.version = rule, version
+        name = (tr("New limits for {key}", key=r.key) if v else tr("Edit {key}", key=r.key)) if r else tr("New rule")
+        super().__init__(
+            parent, name,
+            tr("The earlier limits are kept, with what the rule answered on them.") if v else "" if r else tr(
+                "The program works out whether a rule is met from what is recorded. When that is missing or too old, "
+                "the answer is unknown. Nothing else is changed by it."))
+        self.am = am
+        if r is None:
+            self.key = self.line(tr("Number"), None, tr("e.g. RULE-PATCH-01"))
+        if v is None:
+            self.title = self.line(tr("Title"), r.title if r else None)
+        if r is None:
+            self.kind = self.pick(tr("What is checked"), RULE_KIND)
+            self.kind.currentIndexChanged.connect(self.show_fields)
+        if r is None or v:
+            self._limits(v)
+        if v is None:
+            self.owner = self.line(tr("Responsible"), r.owner if r else None,
+                                   tr("who looks into it when it is not met"))
+            self.why = self.words(tr("What it is there for"), r.why if r else None, height=50)
+        if r is not None and v is None:
+            self.state = self.pick(tr("State"), CONTROL_STATE, r.state)
+        if r is not None:
+            self.reason = self.line(tr("Why it changed") if v else tr("Why"), None,
+                                    "" if v else tr("needed when it is retired or taken up again"))
+        if v is None:
+            self.notes = self.words(tr("Notes"), r.notes if r else None, height=50)
+
+    def _limits(self, v: Any) -> None:
+        self.severity = self.pick(tr("This severity or worse"), SEVERITY, (v.severity if v else None) or "CRITICAL")
+        self.days = self.line(tr("At most this many days"), v.days if v else None, tr("a whole number, e.g. 14"))
+        self.fresh = self.line(tr("Someone must have looked within days"), v.fresh_days if v else None,
+                               tr("else the answer is unknown, e.g. 31"))
+        self.controls = control_ticks(self.am, v.control_ids if v else [])
+        self.form.addRow(tr("Controls it is about"), self.controls)
+        self.objective = QComboBox()
+        self.objective.addItem(tr("Choose"), None)
+        for o in sorted(self.am.objectives(), key=lambda o: natural(o.key)):
+            if o.state == "ACTIVE" or (v and v.objective_id == o.id):
+                self.objective.addItem(f"{o.key} {o.title}", o.id)
+        self.objective.setCurrentIndex(max(0, self.objective.findData(v.objective_id if v else None)))
+        self.form.addRow(tr("Control objective"), self.objective)
+        self.show_fields()
+
+    def show_fields(self, *_: Any) -> None:
+        """Only what this kind of rule uses."""
+        kind = self.rule.kind if self.rule else self.kind.currentData()
+        for field, used in ((self.severity, kind == "FINDINGS_OPEN"), (self.fresh, kind == "FINDINGS_OPEN"),
+                            (self.controls, kind != "OBJECTIVE_TARGET"), (self.objective, kind == "OBJECTIVE_TARGET")):
+            self.form.setRowVisible(field, used)
+
+    def _said(self, kind: str) -> Dict[str, Any]:
+        out: Dict[str, Any] = {"days": number_of(self.days, tr("At most this many days"))}
+        if kind == "OBJECTIVE_TARGET":
+            return {**out, "objective_id": self.objective.currentData()}
+        out["control_ids"] = self.controls.ticked()
+        if kind == "FINDINGS_OPEN":
+            out.update(severity=self.severity.currentData(),
+                       fresh_days=number_of(self.fresh, tr("Someone must have looked within days")))
+        return out
+
+    def save(self) -> Any:
+        r, v = self.rule, self.version
+        if v is not None:
+            said = self._said(r.kind)
+            if set(said.get("control_ids", [])) == set(v.control_ids or []):
+                said.pop("control_ids", None)
+            if not changed(v, said):
+                raise ValueError(tr("The limits are the same as before."))
+            self.am.revise_rule(r.id, words_of(self.reason) or "", **said)
+            return r
+        fields: Dict[str, Any] = {
+            "title": words_of(self.title) or "", "owner": words_of(self.owner) or "", "why": words_of(self.why),
+            "notes": words_of(self.notes)}
+        if r is None:
+            kind = self.kind.currentData()
+            said = self._said(kind)
+            return self.am.create_rule(words_of(self.key) or "", fields.pop("title") or "", kind,
+                                       fields.pop("owner") or "", said.pop("days"), **said, **fields)
+        new = changed(r, {**fields, "state": self.state.currentData()})
+        return self.am.update_rule(r.id, words_of(self.reason), **new) if new else r
 
 
 class PolicyForm(Form):

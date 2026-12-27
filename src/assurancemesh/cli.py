@@ -101,6 +101,11 @@ def build_parser() -> argparse.ArgumentParser:
     policy.add_parser("list").add_argument("--search")
     policy.add_parser("status").add_argument("policy")
     policy.add_parser("exceptions", help="every exception, with its state and last day").add_argument("--policy")
+    rule = sub.add_parser("rule", help="the rules that are checked automatically, which are made in the desktop "
+                                       "program or over the API").add_subparsers(dest="rule_command", required=True)
+    rule.add_parser("list", help="every rule with its answer now; keeps nothing").add_argument("--search")
+    rule.add_parser("status", help="a rule, why it answers as it does, and its history").add_argument("rule")
+    rule.add_parser("check", help="work out every rule and keep the answers; can be run each day")
     finding = sub.add_parser("finding").add_subparsers(dest="finding_command", required=True)
     fi = finding.add_parser("import", help="findings from an Excel workbook: first only what would happen")
     _workbook_arguments(fi, "finding", "title=Observation", "kept in the audit log")
@@ -307,6 +312,15 @@ def _run(args: argparse.Namespace) -> int:
                 version = f"version {row['in_force']}" if row["in_force"] else "not in force"
                 print(f"{row['key']:<18} {version:<13} "
                       f"{row['newest_state']:<10} {row['review_by'] or ''!s:<11} {row['title']}")
+        return 0
+    if args.command == "rule":
+        if args.rule_command == "status":
+            _print(as_dict(am.rule(args.rule)))
+            return 0
+        for row in am.check_rules() if args.rule_command == "check" else am.rules(args.search):
+            print(f"{row['key']:<18} {row['outcome'] or 'RETIRED':<8} {row['statement']}")
+            for reason in row["reasons"]:
+                print(f"{'':<27} {reason['text']}")
         return 0
     if args.command == "finding":
         if args.finding_command == "import":
