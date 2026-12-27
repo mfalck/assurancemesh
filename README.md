@@ -343,6 +343,23 @@ A backup can be made while the program runs. It is checked, and never replaces a
 the database that was there beside the new one, and revokes every API token: one revoked since the backup would otherwise
 be valid again. Backups are not encrypted. For PostgreSQL, use `pg_dump` and `pg_restore`.
 
+## How many to test
+
+```
+py -m assurancemesh.cli sample --population 250
+py -m assurancemesh.cli sample --population 250 --expected 1 --tolerable 10
+py -m assurancemesh.cli sample --population 250 --tested 25 --exceptions 1
+```
+
+The first says how many of the 250 to test: when none of them is wrong, they show with 95% confidence that fewer than 5%
+of all 250 are. The second leaves room for one exception, and accepts up to 10%. The third says what a test that was made
+shows. Without a population it is taken to be large, and the answer is the well-known 59 for 5%. For a control that runs
+four times a year it is all four. The test form says the same while it is filled in, at 95% and 5%.
+
+This is attribute sampling with exact figures (hypergeometric, or binomial without a population). It holds only when the
+items were picked at random, which the program cannot know. The limits are a choice: your auditor or the contract may
+want others.
+
 ## Security
 
 As ContractMesh: a hash-chained audit log of every change and every refused request (`verify-audit`),

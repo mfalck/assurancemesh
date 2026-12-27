@@ -8,11 +8,11 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 from coremesh.errors import DomainError
 from coremesh.files import read_at_most
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QCheckBox, QComboBox, QFileDialog, QHBoxLayout, QLineEdit, QWidget
+from PySide6.QtWidgets import QCheckBox, QComboBox, QFileDialog, QHBoxLayout, QLabel, QLineEdit, QWidget
 
-from .. import import_report, read_scan, rules, scans
+from .. import import_report, read_scan, rules, sampling, scans
 from ..service import AssuranceMesh
-from .i18n import tr, tr_message
+from .i18n import language, tr, tr_message
 from .widgets import (
     ACCEPTANCE,
     COMPARISON,
@@ -216,6 +216,15 @@ def offer_evidence(am: AssuranceMesh, ticks: Ticks, control_id: Optional[str]) -
             ticks.offer(f"{e.title} ({tr(EVIDENCE[am.evidence_state(e)])})", e.id)
 
 
+def sample_text(sample: int, exceptions: int, population: Optional[int]) -> str:
+    """What a sample shows of them all, if it was picked at random."""
+    if population is not None and sample == population:
+        return tr("All of them were tested.")
+    most = f"{100 * sampling.what_it_shows(sample, exceptions, population)['at_most']:.1f}"
+    return tr("If they were picked at random: with 95% confidence at most {most}% of them all are wrong.",
+              most=most.replace(".", ",") if language() == "da" else most)
+
+
 class TestForm(_OfControl):
     __test__ = False                          # not a test of pytest's
 
@@ -234,8 +243,26 @@ class TestForm(_OfControl):
         self.population = self.line(tr("Population"), None, tr("how many there were"))
         self.sample = self.line(tr("Sample"), None, tr("how many were tested"))
         self.exceptions = self.line(tr("Exceptions"), None, tr("how many were not as they should be"))
+        self.shows = QLabel()
+        self.shows.setWordWrap(True)
+        self.form.addRow("", self.shows)
+        for field in (self.population, self.sample, self.exceptions):
+            field.textChanged.connect(self.show_sample)
+        self.show_sample()
         self.description = self.words(tr("What was done"), height=60)
         self._offer_evidence(tr("Evidence"))
+
+    def show_sample(self, *_: Any) -> None:
+        """How many to test, and what the sample shows. Nothing is filled in, and no result is chosen."""
+        try:
+            population, sample = (number_of(f, "") or None for f in (self.population, self.sample))
+            found = number_of(self.exceptions, "") or 0
+            said = sample_text(sample, found, population) if sample else tr(
+                "Test {n} picked at random: without exceptions they show, with 95% confidence, that fewer than 5% of "
+                "them all are wrong.", n=sampling.sample_size(population=population)["sample"])
+        except (ValueError, OverflowError, DomainError):      # not finished, or not possible: save says why
+            said = ""
+        self.shows.setText(said)
 
     def save(self) -> Any:
         if self.outcome.currentData() is None:
