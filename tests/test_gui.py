@@ -26,14 +26,15 @@ from assurancemesh import (  # noqa: E402
     models,
     policies,
     report_pdf,
+    rules,
     service,
     sheets,
 )
 from assurancemesh.gui import dialogs, i18n, pages, widgets  # noqa: E402
 from assurancemesh.gui.app import MainWindow  # noqa: E402
 
-(CONTROLS, OBJECTIVES, POLICIES, EXCEPTIONS, ATTENTION, FINDINGS, TASKS, REPORTS, EVIDENCE, IMPORT,
- IMPORT_FINDINGS) = range(11)
+(CONTROLS, OBJECTIVES, POLICIES, EXCEPTIONS, RULES, ATTENTION, FINDINGS, TASKS, REPORTS, EVIDENCE, IMPORT,
+ IMPORT_FINDINGS) = range(12)
 OE = "OPERATING_EFFECTIVENESS"
 
 
@@ -100,6 +101,7 @@ NAMES = {"CONCLUSION": models.CONCLUSIONS, "DIMENSION": models.DIMENSIONS, "KIND
          "POLICY_DECISION": models.POLICY_DECISIONS, "EXCEPTION_DECISION": models.EXCEPTION_DECISIONS,
          "POLICY_VERSION": ("IN_FORCE", "WAITING", "APPROVED", "SENT_BACK", "SUPERSEDED", "NOT_APPROVED"),
          "POLICY_EXCEPTION": ("REQUESTED", "APPROVED", "IN_FORCE", "EXPIRED", "REJECTED", "ENDED"),
+         "RULE_KIND": models.RULE_KINDS, "RULE_OUTCOME": models.RULE_OUTCOMES,
          "ACCEPTANCE": ("INTERNAL", "CUSTOMER", "REGULATORY")}
 
 
@@ -108,7 +110,7 @@ def test_every_state_has_a_name():
 
 
 def test_every_text_in_the_code_has_a_danish_one_with_the_same_values():
-    danish, used = i18n.load("da"), {"Active and retired", "Not finished", "All states"}
+    danish, used = i18n.load("da"), {"Active and retired", "Not finished", "All states", "Any answer"}
     for file in Path(i18n.__file__).parent.glob("*.py"):
         for n in ast.walk(ast.parse(file.read_text(encoding="utf-8"))):
             if isinstance(n, ast.Call) and getattr(n.func, "id", "") == "tr" and isinstance(n.args[0], ast.Constant):
@@ -116,6 +118,7 @@ def test_every_text_in_the_code_has_a_danish_one_with_the_same_values():
     for name in NAMES:
         used |= set(getattr(widgets, name).values())
     used |= set(pages.ACTIONS.values()) | set(dialogs.FIELD_NAMES.values())
+    used |= set(rules.STATEMENTS.values()) | set(rules.REASONS.values())
     used |= {x[1] for x in pages.PAGES} | {x[1] for x in pages.ATTENTION}
     assert sorted(used - set(danish)) == []
 
@@ -132,7 +135,7 @@ def test_every_refusal_of_the_service_has_a_danish_text(said):
     i18n.set_language("da")
     messages = []
     trees = [ast.parse(Path(m.__file__).read_text(encoding="utf-8")) for m in (
-        service, policies, sheets, import_controls, import_findings, import_report, report_pdf)]
+        service, policies, rules, sheets, import_controls, import_findings, import_report, report_pdf)]
     for n in (n for tree in trees for n in ast.walk(tree)):
         said_of_a_row = (isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "append"
                          and getattr(n.func.value, "attr", getattr(n.func.value, "id", "")) in (
@@ -710,3 +713,47 @@ def test_the_program_is_in_english_until_another_language_is_chosen(monkeypatch)
     assert i18n.stored_language() == "en"
     stored["language"] = "da"
     assert i18n.stored_language() == "da"
+
+
+# -- rules --------------------------------------------------------------------------------------------------
+
+def test_a_rule_from_new_to_kept_answers_and_new_limits(window, am, control, said):  # noqa: F811
+    page = window.pages[RULES]
+    form = dialogs.RuleForm(window, am)
+    form.show()
+    assert form.severity.isVisible() and form.controls.isVisible() and not form.objective.isVisible()
+    tick(form.controls, control.id)
+    r = fill(form, key="R-1", title="Patched in time", kind="FINDINGS_OPEN", severity="CRITICAL", days="14",
+             fresh="31", owner="Ida")
+    assert said == [] and r.key == "R-1"
+    text = shown(window, RULES, r.id)
+    assert "severity critical or worse has been open for more than 14 days" in text and "Answer now: Unknown" in text
+    assert "nothing shows that anyone looked" in text and cells(page.table, 2) == ["Unknown"]
+    page.check()
+    assert len(am.rule("R-1")["checks"]) == 1 and page.count.text().startswith("1 answers kept")
+    d = am.rule("R-1")
+    same = dialogs.RuleForm(window, am, d["rule"], d["versions"][-1])
+    fill(same, reason="x")
+    assert "same as before" in said.pop()
+    fill(dialogs.RuleForm(window, am, d["rule"], d["versions"][-1]), days="7", reason="Asked for")
+    text = shown(window, RULES, r.id)
+    assert "Earlier limits" in text and "Changed because: Asked for" in text and "Kept answers" in text
+    fill(dialogs.RuleForm(window, am, d["rule"]), state="RETIRED")
+    assert "why the rule is retired" in said.pop()
+    fill(dialogs.RuleForm(window, am, d["rule"]), state="RETIRED", reason="Over")
+    shown(window, RULES, r.id)
+    assert cells(page.table, 1) == ["Patched in time (retired)"] and not page.buttons[0].isEnabled()
+
+
+def test_a_rule_on_an_objective_shows_only_what_it_uses(window, am, said):  # noqa: F811
+    o = am.create_objective("O-1", "Patching", "In time", "Days", 14, comparison="AT_MOST")
+    form = dialogs.RuleForm(window, am)
+    form.show()
+    r = fill(form, key="R-2", title="On target", kind="OBJECTIVE_TARGET", objective=o.id, days="7", owner="Ida")
+    assert not form.controls.isVisible() and said == []
+    window.nav.setCurrentRow(ATTENTION)
+    page = window.pages[ATTENTION]
+    page.kinds.choose("rules_unknown")
+    page.items.setCurrentCell(0, 0)
+    page.open_chosen()
+    assert window.nav.currentRow() == RULES and window.pages[RULES].table.key() == r.id

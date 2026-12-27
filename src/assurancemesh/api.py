@@ -286,6 +286,41 @@ def create_app(am: AssuranceMesh, *, open_without_token: bool = False, allowed_h
         b = dict(body)
         return as_dict(am.decide_exception(exception, _pop(b, "decision"), _pop(b, "decided_by"), **b))
 
+    # -- rules -----------------------------------------------------------------------------------------------
+
+    @v1.get("/rules")
+    @needs("viewer")
+    def list_rules(q: Optional[str] = None) -> Any:
+        return as_dict(am.rules(q))
+
+    @v1.post("/rules", status_code=201)
+    @needs("editor")
+    def create_rule(body: Dict[str, Any] = Body(...)) -> Any:
+        b = dict(body)
+        return as_dict(am.create_rule(_pop(b, "key"), _pop(b, "title"), _pop(b, "kind"), _pop(b, "owner"),
+                                      _pop(b, "days"), **b))
+
+    @v1.get("/rules/{rule}")
+    @needs("viewer")
+    def get_rule(rule: str) -> Any:
+        return as_dict(am.rule(rule))
+
+    @v1.patch("/rules/{rule}")
+    @needs("editor")
+    def update_rule(rule: str, body: Dict[str, Any] = Body(...)) -> Any:
+        return as_dict(am.update_rule(rule, am.caller.reason, **body))
+
+    @v1.post("/rules/{rule}/versions", status_code=201)
+    @needs("editor")
+    def revise_rule(rule: str, body: Dict[str, Any] = Body(...)) -> Any:
+        b = dict(body)
+        return as_dict(am.revise_rule(rule, _pop(b, "reason"), **b))
+
+    @v1.post("/rule-checks")
+    @needs("editor")
+    def check_rules() -> Any:
+        return as_dict(am.check_rules())
+
     # -- findings, reports, evidence ------------------------------------------------------------------------
 
     @v1.get("/findings")

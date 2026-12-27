@@ -42,6 +42,7 @@ from .models import (
     TaskDecision,
 )
 from .policies import Policies
+from .rules import Rules
 from .sso import SESSION_TOKEN as SESSION_PREFIX
 
 T = TypeVar("T", bound=models.Base)
@@ -60,7 +61,7 @@ def today() -> dt.date:
     return dt.date.today()
 
 
-class AssuranceMesh(Policies):
+class AssuranceMesh(Policies, Rules):
 
     def __init__(self, sessions: Any, actor: str = ""):
         self.sessions = sessions
@@ -1097,6 +1098,7 @@ class AssuranceMesh(Policies):
             "evidence_expiring": _expiring(evidence, on, within_days),
             "evidence_corrected": [{"id": e.id, "title": e.title} for e in evidence if e.corrected_since_review],
             **self.policy_attention(within_days, on),
+            **self.rule_attention(on),
         }
 
     # -- backup and restore -----------------------------------------------------------------------------------

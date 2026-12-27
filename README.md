@@ -10,7 +10,7 @@ It is one of three programs that call each other over their APIs, with a shared 
 | Program | Owns |
 |---|---|
 | [ContractMesh](https://github.com/mfalck/contractmesh) | contracts, requirements, compliance, gaps, activities, suppliers, services, customers |
-| **AssuranceMesh** | policies with their exceptions, control objectives, controls, their implementations, tests, assessments, findings with their tasks, and assurance reports |
+| **AssuranceMesh** | policies with their exceptions, control objectives, rules, controls, their implementations, tests, assessments, findings with their tasks, and assurance reports |
 | [RiskMesh](https://github.com/mfalck/riskmesh) | risks, a control's effect on them, and the calculations |
 | [CoreMesh](https://github.com/mfalck/coremesh) (library) | audit chain, API tokens and roles, HTTP guards, correlation ids |
 
@@ -79,6 +79,7 @@ left (or `--language da`), and opens the same database as the command line; its 
   measured. See [below](#control-objectives).
 - **Policies** and **Policy exceptions:** what is required, which version is in force, and where it is departed from for a
   time. See [below](#policies-and-exceptions).
+- **Rules:** what must hold all the time, worked out from what is recorded. See [below](#rules).
 - **Needs attention:** what is late, does not work or must be looked at again. Double-click a row to open it.
 - **Findings:** their state and deadline, why a deadline was changed, the evidence they are closed on, and accepted risks.
 - **Tasks:** the steps that remedy the findings, what is late, and what waits for approval. See [below](#tasks).
@@ -228,6 +229,39 @@ is, who is responsible, and which control objectives and controls it concerns.
 
 Over the API: `/api/v1/policies`, with `/versions`, `/decisions` and `/exceptions` under one, and `/api/v1/exceptions`, with
 `/decisions` under one. `py -m assurancemesh.cli policy list`, `policy status POL-01` and `policy exceptions` show them.
+
+## Rules
+
+A rule is something that must hold all the time, and that the program can work out from what is recorded:
+
+| Rule | Met when | Unknown when |
+|---|---|---|
+| Findings not open for too long | no finding of that severity or worse on the controls is older than the limit | nothing shows that anyone looked lately, or a finding that is too old names no control |
+| New enough proof that it ran | each control has evidence, or a test of whether it works, for a time within the limit | |
+| New enough test that did not fail | the newest test of each control, in each place it is in, did not fail and is within the limit | there is no test, or it is too old |
+| New enough assurance report | each control is covered by a report that was reviewed, whose period ended within the limit, and whose opinion is not adverse or disclaimed | |
+| The measurement reaches the target | the newest measurement of a control objective reaches its target and is within the limit | there is none, it is too old, or it was made against an earlier target |
+
+- **Never met for lack of data.** An empty list of findings says nothing until something shows that someone looked: evidence
+  or a test on the control, within the days you choose. What is known to be wrong counts, however old it is.
+- **What is left out is said:** an accepted risk until its date, and retired controls. A finding that is remedied but not
+  verified still counts.
+- **Nobody types the answer**, and it changes nothing else: no conclusion, finding or objective. *Needs attention* shows the
+  rules that are not met or unknown, and the rule says why.
+- **Limits have versions.** New limits need a reason, and the earlier ones are kept.
+- **Kept answers.** The page shows the answer now. To show later what was known when, keep the answers: one a day for each
+  rule, and one more when it changes. With the button, or each morning with the Task Scheduler or cron:
+
+```powershell
+py -m assurancemesh.cli rule check
+```
+
+Figures from another system, such as the age of the oldest critical vulnerability in a scanner, are sent as measurements of an
+objective (`POST /api/v1/objectives/{id}/measurements`), and a rule holds them against its target. If they stop coming,
+the rule becomes unknown.
+
+Over the API: `/api/v1/rules`, with `/versions` under one, and `POST /api/v1/rule-checks` to keep the answers.
+`rule list` and `rule status RULE-01` show them on the command line.
 
 ## Tasks
 

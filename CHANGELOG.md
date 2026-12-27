@@ -4,6 +4,12 @@
 
 ### Added
 
+- Rules that are checked automatically, such as "no critical finding open for more than 14 days": about findings, proof,
+  tests, assurance reports and the measurements of a control objective. A rule is met, not met or unknown, says why, and is
+  unknown when what would show it is missing or too old. It changes no conclusion. New limits are a version with a reason,
+  and the answers can be kept each day (`rule check`). On the new *Rules* page, under *Needs attention*, over the API
+  (`/rules`, `/rule-checks`) and with `rule list` and `rule status`. The new tables are made when a database from before is
+  opened.
 - Policies: what is required and where the text is kept, who is responsible, the control objectives and controls it
   concerns, and its versions. A version is in force when someone else than its author has approved it and said when it is
   to be reviewed next; the earlier one is in force until then. On the new *Policies* page, over the API (`/policies`)

@@ -66,6 +66,10 @@ POLICY_EXCEPTION = {"REQUESTED": "Waiting for approval", "APPROVED": "Approved, 
                     "IN_FORCE": "In force", "EXPIRED": "Past its last day", "REJECTED": "Rejected", "ENDED": "Ended"}
 EXCEPTION_DECISION = {"APPROVED": "Approved", "REJECTED": "Rejected", "ENDED": "Ended"}
 TASK_DECISION = {"APPROVED": "Approved", "SENT_BACK": "Sent back"}
+RULE_KIND = {"FINDINGS_OPEN": "Findings not open for too long", "PROOF_AGE": "New enough proof that it ran",
+             "TEST_AGE": "New enough test that did not fail", "REPORT_AGE": "New enough assurance report",
+             "OBJECTIVE_TARGET": "The measurement reaches the target"}
+RULE_OUTCOME = {"MET": "Met", "NOT_MET": "Not met", "UNKNOWN": "Unknown"}
 REPORT_KIND = {"ISAE_3402": "ISAE 3402", "ISAE_3000": "ISAE 3000", "SOC_1": "SOC 1", "SOC_2": "SOC 2", "SOC_3": "SOC 3",
                "ISO_27001_CERTIFICATE": "ISO 27001 certificate", "PENETRATION_TEST": "Penetration test",
                "INTERNAL_AUDIT": "Internal audit", "SUPPLIER_ASSURANCE": "Supplier's assurance", "OTHER": "Other"}
@@ -83,7 +87,7 @@ COLOUR = {"EFFECTIVE": "good", "PARTIALLY_EFFECTIVE": "warn", "INEFFECTIVE": "ba
           "QUALIFIED": "warn", "ADVERSE": "bad", "DISCLAIMER": "bad", "EXPIRED": "bad", "INSUFFICIENT": "warn",
           "SUPPORTS_CONTROL": "good", "MET": "good", "PARTIALLY_MET": "warn", "NOT_MET": "bad",
           "APPROVED": "good", "DONE": "warn", "CANCELLED": "quiet", "IN_FORCE": "good", "WAITING": "warn",
-          "REQUESTED": "warn", "SENT_BACK": "bad", "REJECTED": "quiet", "ENDED": "quiet"}
+          "REQUESTED": "warn", "SENT_BACK": "bad", "UNKNOWN": "warn", "REJECTED": "quiet", "ENDED": "quiet"}
 MIN_STRETCH = 220                             # the narrowest a title is shown
 _DAY_MONTH = re.compile(r"(\d{1,2})([./-])(\d{1,2})\2(\d{4})")
 

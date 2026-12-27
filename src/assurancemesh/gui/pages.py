@@ -25,7 +25,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .. import import_controls, import_findings, periods, report_pdf, sheets
+from .. import import_controls, import_findings, periods, report_pdf, rules, sheets
 from ..service import AssuranceMesh
 from . import dialogs
 from .i18n import tr, tr_message
@@ -50,6 +50,8 @@ from .widgets import (
     REPORT_KIND,
     REPORT_TYPE,
     RESULT,
+    RULE_KIND,
+    RULE_OUTCOME,
     SEVERITY,
     SOURCE,
     STATEMENT,
@@ -1066,6 +1068,7 @@ ATTENTION: Tuple[Tuple[str, str, str, str, bool], ...] = (
     ("objectives_not_met", "Control objective not met", "objective", "", True),
     ("objectives_missed_since", "Measured off the target since the conclusion", "objective", "", True),
     ("objectives_overdue", "Control objective to be assessed again", "objective", "", True),
+    ("rules_not_met", "Rule not met", "rule", "", True),
     ("findings_overdue", "Finding past its deadline", "finding", "due", True),
     ("tasks_overdue", "Task past its deadline", "task", "due", True),
     ("exceptions_expired", "Policy exception past its last day", "exception", "until", True),
@@ -1094,9 +1097,109 @@ ATTENTION: Tuple[Tuple[str, str, str, str, bool], ...] = (
     ("objectives_without_control", "Control objective without a control", "objective", "", False),
     ("objectives_not_assessed", "Not concluded whether the objective is met", "objective", "", False),
     ("insufficient_evidence", "Control without enough evidence", "control", "", False),
+    ("rules_unknown", "Rule that cannot be answered", "rule", "", False),
     ("reports_not_reviewed", "Report not reviewed", "report", "", False),
     ("no_operating_evidence", "Not concluded whether it works", "control", "", False),
 )
+
+
+def rule_text(x: Dict[str, Any]) -> str:
+    """What the rule says, in the user's language."""
+    return tr(rules.STATEMENTS[x["kind"]], days=x["days"], severity=tr(SEVERITY[x["severity"]]).lower()
+              if x["severity"] else "")
+
+
+def rule_reason(x: Dict[str, Any]) -> str:
+    return tr(rules.REASONS[x["code"]], **{k: v for k, v in x.items() if k not in ("code", "text")})
+
+
+class RulesPage(ListPage):
+    def __init__(self, am: AssuranceMesh):
+        self.outcome = choice({**RULE_OUTCOME, "ALL": "Any answer"}, "ALL")
+        self.state = choice({**CONTROL_STATE, "ALL": "Active and retired"}, "ACTIVE")
+        super().__init__(
+            am, tr("Rules"), tr("What must hold all the time. The program works out the answer from what is recorded; "
+                                "when that is missing or too old, it is unknown."),
+            [tr("Number"), tr("Title"), tr("Answer now"), tr("What is checked"), tr("Responsible")],
+            tr("Search number, title, responsible and what it says"), [self.outcome, self.state],
+            (tr("New rule"), lambda: self.add(dialogs.RuleForm(self, self.am))),
+            [(tr("New limits…"), self.revise), (tr("Edit…"), self.edit)])
+        self.keep = button(tr("Keep today's answers"), self.check)
+        self.keep.setToolTip(tr("So that it can be shown later what was known when. The command line can do it each "
+                                "day."))
+        self.bar.insertWidget(self.bar.count() - 1, self.keep)
+        self.shown: Dict[str, Any] = {}
+
+    def read(self) -> List[Any]:
+        return sorted(self.am.rules(), key=lambda x: natural(x["key"]))
+
+    def id_of(self, row: Any) -> str:
+        return str(row["rule"]["id"])
+
+    def words(self, row: Any) -> str:
+        return f"{row['key']} {row['title']} {row['owner']} {rule_text(row)}"
+
+    def fits(self, row: Any) -> bool:
+        return (self.outcome.currentData() in ("ALL", row["outcome"])
+                and self.state.currentData() in ("ALL", row["state"]))
+
+    def cells(self, row: Any) -> List[Tuple[Any, str]]:
+        answer = row["outcome"]
+        return [(row["key"], ""), (row["title"] if answer else f"{row['title']} ({tr('retired')})", ""),
+                (tr(RULE_OUTCOME[answer]) if answer else "", COLOUR.get(answer, "")),
+                (tr(RULE_KIND[row["kind"]]), ""), (row["owner"], "")]
+
+    def describe(self, row: Any) -> str:
+        d = self.shown = self.am.rule(self.id_of(row))
+        r, x = d["rule"], d["status"]
+        controls = {c.id: f"{c.key} {c.title}" for c in self.am.controls()}
+        objectives = {o.id: f"{o.key} {o.title}" for o in self.am.objectives()}
+        out = [title_of(f"{r.key} {r.title}"), wording(rule_text(x) + ".")]
+        if x["outcome"]:
+            out += [heading(tr("Answer now") + f": {tr(RULE_OUTCOME[x['outcome']])}"),
+                    *(wording(rule_reason(y)) for y in x["reasons"])]
+            if not x["reasons"]:
+                out.append(noted(tr("Nothing speaks against it.")))
+        out.append(listing([
+            (tr("Someone must have looked within days"), x["fresh_days"]), (tr("Responsible"), r.owner),
+            (tr("What it is there for"), r.why),
+            (tr("State"), tr(CONTROL_STATE[r.state]) if not x["outcome"] else None),
+            (tr("Notes"), r.notes)]))
+        about = [controls.get(c, c) for c in x["control_ids"]] or [objectives.get(x["objective_id"], "")]
+        out += [heading(tr("What it is about")), *(wording(a) for a in about)]
+        numbers = {v.id: v.number for v in d["versions"]}
+        if d["checks"]:
+            out.append(heading(tr("Kept answers")))
+            for c in reversed(d["checks"][-60:]):
+                out += [noted(f"{c.checked_on}: {tr(RULE_OUTCOME[c.outcome])}"
+                              f" ({tr('Version {n}', n=numbers[c.version_id]).lower()}, {c.checked_by})", "#111827"),
+                        *(noted(rule_reason(y)) for y in c.reasons)]
+        if len(d["versions"]) > 1:
+            out.append(heading(tr("Earlier limits")))
+            for v, after in zip(d["versions"], d["versions"][1:], strict=False):
+                said = {"kind": r.kind, "days": v.days, "severity": v.severity}
+                out += [wording(tr("Version {n}", n=v.number) + f": {rule_text(said)}."),
+                        noted(tr("Changed because") + f": {after.change_reason}")]
+        return "".join(out)
+
+    def show_chosen(self) -> None:
+        super().show_chosen()
+        x = self.chosen()
+        if x is not None and self.buttons[0].isEnabled():
+            self.buttons[0].setEnabled(x["state"] == "ACTIVE")
+
+    def revise(self) -> None:
+        self.ask(dialogs.RuleForm(self, self.am, self.shown["rule"], self.shown["versions"][-1]))
+
+    def edit(self) -> None:
+        self.ask(dialogs.RuleForm(self, self.am, self.shown["rule"]))
+
+    def check(self) -> None:
+        ok, kept = guarded(self, self.am.check_rules)
+        if ok:
+            self.changed.emit()
+            self.count.setText(tr("{n} answers kept today; the rest were kept before.",
+                                  n=sum(1 for x in kept if x["kept"])))
 
 
 class AttentionPage(Page):
@@ -1491,6 +1594,7 @@ class FindingsImportPage(WorkbookPage):
 PAGES: Tuple[Tuple[str, str, Callable[[AssuranceMesh], Page]], ...] = (
     ("control", "Controls", ControlsPage), ("objective", "Control objectives", ObjectivesPage),
     ("policy", "Policies", PoliciesPage), ("exception", "Policy exceptions", ExceptionsPage),
+    ("rule", "Rules", RulesPage),
     ("attention", "Needs attention", AttentionPage),
     ("finding", "Findings", FindingsPage), ("task", "Tasks", TasksPage),
     ("report", "Reports", ReportsPage), ("evidence", "Evidence", EvidencePage),
