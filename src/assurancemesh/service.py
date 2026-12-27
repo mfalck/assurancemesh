@@ -43,6 +43,7 @@ from .models import (
 )
 from .policies import Policies
 from .rules import Rules
+from .scans import Scans
 from .sso import SESSION_TOKEN as SESSION_PREFIX
 
 T = TypeVar("T", bound=models.Base)
@@ -61,7 +62,7 @@ def today() -> dt.date:
     return dt.date.today()
 
 
-class AssuranceMesh(Policies, Rules):
+class AssuranceMesh(Policies, Rules, Scans):
 
     def __init__(self, sessions: Any, actor: str = ""):
         self.sessions = sessions

@@ -13,6 +13,7 @@ Rules the model keeps:
 - A policy is in force, and an exception from it counts, only when someone else than its author approved it. An
   exception has a last day, and changes no conclusion.
 - A rule is worked out from what is recorded (rules.py). Its answer is met, not met or unknown, and concludes nothing.
+- A vulnerability is followed from scan to scan (scans.py). What a scan did not cover is not called fixed.
 - Nothing here knows contracts or risks. Services and suppliers are references to ContractMesh
   (app, type, id, label); RiskMesh reads the controls' status over the API.
 - Every insert, update and delete is in the audit log, in the same transaction (coremesh.sql).
@@ -73,7 +74,7 @@ OBJECTIVE_CONCLUSIONS = ("MET", "PARTIALLY_MET", "NOT_MET", "INSUFFICIENT_EVIDEN
 COMPARISONS = ("AT_LEAST", "AT_MOST")
 POLICY_DECISIONS = ("APPROVED", "SENT_BACK", "CONFIRMED")
 EXCEPTION_DECISIONS = ("APPROVED", "REJECTED", "ENDED")
-RULE_KINDS = ("FINDINGS_OPEN", "PROOF_AGE", "TEST_AGE", "REPORT_AGE", "OBJECTIVE_TARGET")
+RULE_KINDS = ("FINDINGS_OPEN", "VULNERABILITIES_OPEN", "PROOF_AGE", "TEST_AGE", "REPORT_AGE", "OBJECTIVE_TARGET")
 RULE_OUTCOMES = ("MET", "NOT_MET", "UNKNOWN")
 STATEMENT_KINDS = ("FACT", "ASSUMPTION", "JUDGEMENT", "UNVERIFIED")
 
@@ -245,6 +246,50 @@ class RuleCheck(Audited, Base):
     reasons: Mapped[List[Dict[str, Any]]] = mapped_column(default=list)      # [{"code", "what", ...}]
     checked_on: Mapped[dt.date] = mapped_column(Date)
     checked_by: Mapped[str] = mapped_column(String(300))
+
+
+# -- vulnerability scans (scans.py) ------------------------------------------------------------------------------
+
+class ScanSource(Audited, Base):
+    """A scan that is made again and again: a scanner and what it covers."""
+    __tablename__ = "scan_sources"
+    name: Mapped[str] = mapped_column(String(200), unique=True)        # e.g. "Nessus, operation"
+    control_ids: Mapped[List[str]] = mapped_column(default=list)       # the controls it says something about
+    state: Mapped[str] = mapped_column(String(20), default="ACTIVE")
+    notes: Mapped[Optional[str]] = mapped_column(Text)
+
+
+class Scan(Audited, Base):
+    """One export from it. Never changed, and the file is not kept."""
+    __tablename__ = "scans"
+    __table_args__ = (UniqueConstraint("source_id", "number"),)
+    source_id: Mapped[str] = mapped_column(ForeignKey("scan_sources.id"))
+    number: Mapped[int] = mapped_column(Integer)
+    scanned_on: Mapped[dt.date] = mapped_column(Date)
+    complete: Mapped[bool] = mapped_column(Boolean)                    # whether it covered all that the source covers
+    filename: Mapped[str] = mapped_column(String(200))
+    sha256: Mapped[str] = mapped_column(String(64))
+    control_ids: Mapped[List[str]] = mapped_column(default=list)       # as they were for the source that day
+    hosts: Mapped[int] = mapped_column(Integer)
+    open: Mapped[Dict[str, Any]] = mapped_column(default=dict)         # after it: severity -> how many
+    result: Mapped[Dict[str, Any]] = mapped_column(default=dict)       # {"new", "reopened", "still_open", "fixed", ...}
+
+
+class Vulnerability(Audited, Base):
+    """A vulnerability on a host, from the first scan that has it until it is fixed."""
+    __tablename__ = "vulnerabilities"
+    __table_args__ = (UniqueConstraint("source_id", "key"),)
+    source_id: Mapped[str] = mapped_column(ForeignKey("scan_sources.id"))
+    key: Mapped[str] = mapped_column(String(64))                       # of the host and the scanner's number for it
+    host: Mapped[str] = mapped_column(String(255))
+    code: Mapped[Optional[str]] = mapped_column(String(100))           # QID, plugin id
+    title: Mapped[str] = mapped_column(String(500))
+    cve: Mapped[Optional[str]] = mapped_column(String(500))
+    severity: Mapped[str] = mapped_column(String(10))
+    first_found: Mapped[dt.date] = mapped_column(Date)
+    dated: Mapped[bool] = mapped_column(Boolean)                       # False: it may be older than first_found
+    state: Mapped[str] = mapped_column(String(10), default="OPEN")     # OPEN | FIXED
+    fixed_on: Mapped[Optional[dt.date]] = mapped_column(Date)
 
 
 # -- controls -------------------------------------------------------------------------------------------------

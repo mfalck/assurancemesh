@@ -17,6 +17,10 @@ from . import xlsx
 MAX_BYTES = 20_000_000
 MAX_ROWS = 10_000
 MAX_HEADER_ROW = 30
+SEVERITIES = {
+    "critical": "CRITICAL", "urgent": "CRITICAL", "kritisk": "CRITICAL", "high": "HIGH", "serious": "HIGH",
+    "important": "HIGH", "høj": "HIGH", "alvorlig": "HIGH", "medium": "MEDIUM", "moderate": "MEDIUM",
+    "middel": "MEDIUM", "mellem": "MEDIUM", "low": "LOW", "minor": "LOW", "lav": "LOW", "mindre": "LOW"}
 
 
 @dataclass

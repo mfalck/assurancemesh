@@ -1202,6 +1202,80 @@ class RulesPage(ListPage):
                                   n=sum(1 for x in kept if x["kept"])))
 
 
+class ScansPage(ListPage):
+    """A row for each scan that is made again and again."""
+
+    def __init__(self, am: AssuranceMesh):
+        self.state = choice({**CONTROL_STATE, "ALL": "Active and retired"}, "ACTIVE")
+        super().__init__(
+            am, tr("Vulnerability scans"), tr(
+                "What the scanners found, followed from scan to scan. A rule can say how long a vulnerability may be "
+                "open."),
+            [tr("Newest scan"), tr("Which scan it is"), tr("Critical"), tr("High"), tr("Medium"), tr("Low"),
+             tr("Oldest open")],
+            tr("Search the name and the controls"), [self.state],
+            (tr("New scan"), lambda: self.scan(None)),
+            [(tr("Next scan…"), lambda: self.scan(self.chosen())), (tr("Edit…"), self.edit)])
+        self.shown: Dict[str, Any] = {}
+        self.controls: Dict[str, str] = {}
+
+    def read(self) -> List[Any]:
+        self.controls = {c.id: f"{c.key} {c.title}" for c in self.am.controls()}
+        return sorted(self.am.scan_sources(), key=lambda x: natural(x["name"]))
+
+    def id_of(self, row: Any) -> str:
+        return str(row["id"])
+
+    def words(self, row: Any) -> str:
+        return " ".join([row["name"], *(self.controls.get(c, "") for c in row["control_ids"])])
+
+    def fits(self, row: Any) -> bool:
+        return self.state.currentData() in ("ALL", row["state"])
+
+    def cells(self, row: Any) -> List[Tuple[Any, str]]:
+        name = row["name"] if row["state"] == "ACTIVE" else f"{row['name']} ({tr('retired')})"
+        return [(row["newest"] or "", ""), (name, ""),
+                *((n, COLOUR.get(severity, "") if n else "") for severity, n in row["open"].items()),
+                (row["oldest"] or "", "")]
+
+    def describe(self, row: Any) -> str:
+        d = self.shown = self.am.scan_source(row["id"], 100)
+        x, total = d["status"], sum(row["open"].values())
+        out = [title_of(row["name"]), listing([
+            (tr("Newest scan"), x["newest"]), (tr("Newest complete scan"), x["newest_complete"] or tr("none")),
+            (tr("Notes"), x["notes"])]),
+            heading(tr("What it is about")), *(wording(self.controls.get(c, c)) for c in x["control_ids"]),
+            heading(tr("Open vulnerabilities"))]
+        if total > len(d["vulnerabilities"]):
+            out.append(noted(tr("The worst {n} of {total}", n=len(d["vulnerabilities"]), total=total)))
+        for v in d["vulnerabilities"]:
+            since = tr("since {day}", day=v.first_found) if v.dated else tr("since {day} or earlier", day=v.first_found)
+            out += [wording(f"{v.title} ({v.host})"),
+                    noted(", ".join(str(t) for t in (tr(SEVERITY[v.severity]), since, v.cve) if t))]
+        if not total:
+            out.append(noted(tr("None are open.")))
+        out.append(heading(tr("Scans")))
+        for s in reversed(d["scans"][-60:]):
+            whole = tr("complete") if s.complete else tr("not complete")
+            out += [noted(f"{s.scanned_on}: {s.filename} ({whole})".replace(":  (", ": ("), "#111827"),
+                    noted(dialogs.scan_result(s.result))]
+        return "".join(out)
+
+    def show_chosen(self) -> None:
+        super().show_chosen()
+        x = self.chosen()
+        if x is not None and self.buttons[0].isEnabled():
+            self.buttons[0].setEnabled(x["state"] == "ACTIVE")
+
+    def scan(self, source: Optional[Dict[str, Any]]) -> None:
+        made = self.ask(dialogs.ScanForm(self, self.am, source))
+        if made is not None:
+            self.choose(made["source_id"])
+
+    def edit(self) -> None:
+        self.ask(dialogs.ScanSourceForm(self, self.am, self.shown["source"]))
+
+
 class AttentionPage(Page):
     def __init__(self, am: AssuranceMesh):
         super().__init__(am, tr("Needs attention"), tr(
@@ -1597,6 +1671,7 @@ PAGES: Tuple[Tuple[str, str, Callable[[AssuranceMesh], Page]], ...] = (
     ("rule", "Rules", RulesPage),
     ("attention", "Needs attention", AttentionPage),
     ("finding", "Findings", FindingsPage), ("task", "Tasks", TasksPage),
+    ("scan", "Vulnerability scans", ScansPage),
     ("report", "Reports", ReportsPage), ("evidence", "Evidence", EvidencePage),
     ("import", "Controls from Excel", ControlsImportPage),
     ("import_findings", "Findings from Excel", FindingsImportPage))

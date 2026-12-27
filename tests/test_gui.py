@@ -25,16 +25,18 @@ from assurancemesh import (  # noqa: E402
     import_report,
     models,
     policies,
+    read_scan,
     report_pdf,
     rules,
+    scans,
     service,
     sheets,
 )
 from assurancemesh.gui import dialogs, i18n, pages, widgets  # noqa: E402
 from assurancemesh.gui.app import MainWindow  # noqa: E402
 
-(CONTROLS, OBJECTIVES, POLICIES, EXCEPTIONS, RULES, ATTENTION, FINDINGS, TASKS, REPORTS, EVIDENCE, IMPORT,
- IMPORT_FINDINGS) = range(12)
+(CONTROLS, OBJECTIVES, POLICIES, EXCEPTIONS, RULES, ATTENTION, FINDINGS, TASKS, SCANS, REPORTS, EVIDENCE,
+ IMPORT, IMPORT_FINDINGS) = range(13)
 OE = "OPERATING_EFFECTIVENESS"
 
 
@@ -101,7 +103,7 @@ NAMES = {"CONCLUSION": models.CONCLUSIONS, "DIMENSION": models.DIMENSIONS, "KIND
          "POLICY_DECISION": models.POLICY_DECISIONS, "EXCEPTION_DECISION": models.EXCEPTION_DECISIONS,
          "POLICY_VERSION": ("IN_FORCE", "WAITING", "APPROVED", "SENT_BACK", "SUPERSEDED", "NOT_APPROVED"),
          "POLICY_EXCEPTION": ("REQUESTED", "APPROVED", "IN_FORCE", "EXPIRED", "REJECTED", "ENDED"),
-         "RULE_KIND": models.RULE_KINDS, "RULE_OUTCOME": models.RULE_OUTCOMES,
+         "RULE_KIND": models.RULE_KINDS, "RULE_OUTCOME": models.RULE_OUTCOMES, "DATE_ORDER": read_scan.DATE_ORDERS,
          "ACCEPTANCE": ("INTERNAL", "CUSTOMER", "REGULATORY")}
 
 
@@ -119,6 +121,7 @@ def test_every_text_in_the_code_has_a_danish_one_with_the_same_values():
         used |= set(getattr(widgets, name).values())
     used |= set(pages.ACTIONS.values()) | set(dialogs.FIELD_NAMES.values())
     used |= set(rules.STATEMENTS.values()) | set(rules.REASONS.values())
+    used |= set(scans.NOTES.values())
     used |= {x[1] for x in pages.PAGES} | {x[1] for x in pages.ATTENTION}
     assert sorted(used - set(danish)) == []
 
@@ -135,7 +138,8 @@ def test_every_refusal_of_the_service_has_a_danish_text(said):
     i18n.set_language("da")
     messages = []
     trees = [ast.parse(Path(m.__file__).read_text(encoding="utf-8")) for m in (
-        service, policies, rules, sheets, import_controls, import_findings, import_report, report_pdf)]
+        service, policies, rules, scans, read_scan, sheets, import_controls, import_findings, import_report,
+        report_pdf)]
     for n in (n for tree in trees for n in ast.walk(tree)):
         said_of_a_row = (isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "append"
                          and getattr(n.func.value, "attr", getattr(n.func.value, "id", "")) in (
@@ -757,3 +761,48 @@ def test_a_rule_on_an_objective_shows_only_what_it_uses(window, am, said):  # no
     page.items.setCurrentCell(0, 0)
     page.open_chosen()
     assert window.nav.currentRow() == RULES and window.pages[RULES].table.key() == r.id
+
+
+# -- vulnerability scans ------------------------------------------------------------------------------------
+
+def test_a_scan_shows_what_it_does_before_it_is_stored(window, am, control, said, tmp_path):  # noqa: F811
+    file = tmp_path / "scan.csv"
+    file.write_text("Host;Name;Risk;CVE;First Found\nsrv-1;Old TLS;Critical;CVE-2026-1;2026-01-02\n"
+                    "srv-2;<b>Bold</b>;Low;;\n", encoding="utf-8")
+    form = dialogs.ScanForm(window, am)
+    assert not form.save_button.isEnabled() and "Choose a file" in form.said.text()
+    form.open_file(str(file))
+    assert "Say which day" in form.said.text() or "Say which scan" in form.said.text()
+    form.source.setEditText("Nessus")
+    form.day.setText("2026-03-01")
+    form.preview()
+    assert "which controls" in form.said.text() and not form.save_button.isEnabled()
+    tick(form.controls, control.id)
+    assert form.said.text().startswith("2 new, 0 came back") and "not complete" in form.said.text()
+    form.complete.setChecked(True)
+    assert "1 new vulnerabilities were first found" in form.said.text() and form.save_button.isEnabled()
+    form.accept()
+    page = window.pages[SCANS]
+    text = shown(window, SCANS, form.result_value["source_id"])
+    assert [cells(page.table, i) for i in (1, 2, 5, 6)] == [["Nessus"], ["1"], ["1"], ["2026-01-02"]]
+    assert "Old TLS (srv-1)" in text and "since 2026-01-02" in text and "<b>Bold</b> (srv-2)" in text
+    assert "since 2026-03-01 or earlier" in text and "scan.csv (complete)" in text
+
+    nxt = dialogs.ScanForm(window, am, page.chosen())
+    assert nxt.controls.ticked() == [control.id] and nxt.source.currentText() == "Nessus"
+    file.write_text("Host;Name;Risk;First Found\nsrv-1;Old TLS;Grim;03/04/2026\n", encoding="utf-8")
+    nxt.open_file(str(file))
+    assert "Grim" in said.pop() and not nxt.save_button.isEnabled()
+    fill(dialogs.ScanSourceForm(window, am, page.shown["source"]), state="RETIRED")
+    assert "why the scan source is retired" in said.pop()
+    fill(dialogs.ScanSourceForm(window, am, page.shown["source"]), state="RETIRED", reason="Not used")
+    shown(window, SCANS, form.result_value["source_id"])
+    assert cells(page.table, 1) == ["Nessus (retired)"] and not page.buttons[0].isEnabled() and said == []
+
+
+def test_a_rule_about_vulnerabilities_in_the_form(window, am, control, said):  # noqa: F811
+    form = dialogs.RuleForm(window, am)
+    form.show()
+    tick(form.controls, control.id)
+    r = fill(form, key="R-1", title="Patched", kind="VULNERABILITIES_OPEN", days="14", fresh="31", owner="Ida")
+    assert "no scan is about it" in shown(window, RULES, r.id) and said == []

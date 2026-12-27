@@ -20,7 +20,7 @@ from coremesh.files import read_at_most
 from coremesh.http.host_check import is_local
 from coremesh.urls import without_password
 
-from . import __version__, db, models
+from . import __version__, db, models, read_scan
 from .api import as_dict, create_app
 from .service import AssuranceMesh
 
@@ -106,6 +106,21 @@ def build_parser() -> argparse.ArgumentParser:
     rule.add_parser("list", help="every rule with its answer now; keeps nothing").add_argument("--search")
     rule.add_parser("status", help="a rule, why it answers as it does, and its history").add_argument("rule")
     rule.add_parser("check", help="work out every rule and keep the answers; can be run each day")
+    scan = sub.add_parser("scan", help="vulnerability scans").add_subparsers(dest="scan_command", required=True)
+    si = scan.add_parser("import", help="an export from Qualys, Nessus, OpenVAS, Defender or another scanner: first "
+                                        "only what would happen")
+    si.add_argument("file", help="CSV or .xlsx with a host, a vulnerability and a severity in each row")
+    si.add_argument("--source", required=True, help="which scan it is, the same each time, e.g. 'Nessus, operation'")
+    si.add_argument("--date", required=True, help="the day the scan was made")
+    si.add_argument("--control", action="append", metavar="KEY", help="a control it is about; needed the first time")
+    si.add_argument("--complete", action="store_true",
+                    help="it covered all that this source covers: what it no longer has is fixed")
+    si.add_argument("--date-order", choices=read_scan.DATE_ORDERS, help="how 03/04/2026 in the file is read")
+    si.add_argument("--apply", action="store_true", help="write (without: only say what would happen)")
+    scan.add_parser("list", help="the scan sources with what is open")
+    ss = scan.add_parser("status", help="a source, its scans and its worst open vulnerabilities")
+    ss.add_argument("source")
+    ss.add_argument("--worst", type=int, default=20)
     finding = sub.add_parser("finding").add_subparsers(dest="finding_command", required=True)
     fi = finding.add_parser("import", help="findings from an Excel workbook: first only what would happen")
     _workbook_arguments(fi, "finding", "title=Observation", "kept in the audit log")
@@ -157,6 +172,29 @@ def main(argv: Optional[List[str]] = None) -> int:
 def _short(value: Any, longest: int = 70) -> str:
     text = " ".join(str(value if value is not None else "").split())
     return text if len(text) <= longest else text[:longest - 1] + "…"
+
+
+def _scan(am: AssuranceMesh, args: argparse.Namespace) -> int:
+    if args.scan_command == "status":
+        _print(as_dict(am.scan_source(args.source, args.worst)))
+        return 0
+    if args.scan_command == "list":
+        for x in am.scan_sources():
+            count = ", ".join(f"{n} {severity.lower()}" for severity, n in x["open"].items() if n)
+            print(f"{x['newest'] or ''!s:<11} {x['name']}: {count or 'nothing'} open"
+                  f"{' (retired)' if x['state'] != 'ACTIVE' else ''}")
+        return 0
+    file = read_scan.read(read_at_most(args.file, read_scan.MAX_BYTES), args.file, args.date_order)
+    do = am.store_scan if args.apply else am.plan_scan
+    x = do(file, args.source, args.date, complete=args.complete, control_ids=args.control)
+    print("read: " + ", ".join(f"{f} from {h!r}" for f, h in x["columns"].items()))
+    print(f"{x['new']} new, {x['reopened']} came back, {x['still_open']} still open, {x['fixed']} fixed; "
+          f"{x['informational']} are only information")
+    print("open after it: " + ", ".join(f"{n} {severity.lower()}" for severity, n in x["open"].items()))
+    for note in x["notes"]:
+        print(f"  ! {note['text']}")
+    print("Stored." if args.apply else "Nothing was written. Add --apply to store it.")
+    return 0
 
 
 def _import_workbook(am: AssuranceMesh, args: argparse.Namespace, imp: Any, without: str, **options: Any) -> int:
@@ -322,6 +360,8 @@ def _run(args: argparse.Namespace) -> int:
             for reason in row["reasons"]:
                 print(f"{'':<27} {reason['text']}")
         return 0
+    if args.command == "scan":
+        return _scan(am, args)
     if args.command == "finding":
         if args.finding_command == "import":
             from . import import_findings

@@ -19,6 +19,7 @@ As of 26 December 2026. "Done" means that a test shows it. What comes next, for 
 | Tasks for findings: steps, deadlines, and approval of one version by someone else | `test_tasks.py` |
 | Policies: versions, approval by someone else, review dates | `test_policies.py` |
 | Exceptions from a policy: approved by someone else, limited in time | `test_policies.py` |
+| Vulnerability scans from CSV and Excel, followed from scan to scan | `test_scans.py`, with made-up files in the scanners' formats |
 | Rules worked out from what is recorded: met, not met or unknown, with why, and the kept answers | `test_rules.py` |
 | Controls and findings from Excel | `test_import_controls.py`, `test_import_findings.py` |
 | Assurance reports (ISAE 3402, ISAE 3000, SOC) read from PDF into a draft | `test_import_report.py` |
@@ -33,6 +34,8 @@ As of 26 December 2026. "Done" means that a test shows it. What comes next, for 
 | What | State |
 |---|---|
 | Measurements of a control objective from another system | Not fetched: recorded by hand or sent over the API. A rule shows when they stop coming |
+| Vulnerability scans fetched from a scanner | Not built: a file, or a list over the API |
+| An accepted risk on a single vulnerability | Not built: it keeps counting in the rule |
 | Reminders by e-mail or chat | Not built. *Needs attention*, `task list --days` and `overview` show them |
 | Evidence for one of several places | Not possible: evidence counts for every place the control is in |
 | References to services and suppliers | Shown in the desktop program, recorded over the API; a report read from PDF gets its supplier in the form |

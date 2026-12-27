@@ -79,6 +79,7 @@ left (or `--language da`), and opens the same database as the command line; its 
   measured. See [below](#control-objectives).
 - **Policies** and **Policy exceptions:** what is required, which version is in force, and where it is departed from for a
   time. See [below](#policies-and-exceptions).
+- **Vulnerability scans:** what the scanners found, followed from scan to scan. See [below](#vulnerability-scans).
 - **Rules:** what must hold all the time, worked out from what is recorded. See [below](#rules).
 - **Needs attention:** what is late, does not work or must be looked at again. Double-click a row to open it.
 - **Findings:** their state and deadline, why a deadline was changed, the evidence they are closed on, and accepted risks.
@@ -237,6 +238,7 @@ A rule is something that must hold all the time, and that the program can work o
 | Rule | Met when | Unknown when |
 |---|---|---|
 | Findings not open for too long | no finding of that severity or worse on the controls is older than the limit | nothing shows that anyone looked lately, or a finding that is too old names no control |
+| Vulnerabilities not open for too long | no vulnerability of that severity or worse in the [scans](#vulnerability-scans) about the controls is older than the limit | a control has no scan, a scan is not complete or is too old, or nothing says how old a vulnerability is |
 | New enough proof that it ran | each control has evidence, or a test of whether it works, for a time within the limit | |
 | New enough test that did not fail | the newest test of each control, in each place it is in, did not fail and is within the limit | there is no test, or it is too old |
 | New enough assurance report | each control is covered by a report that was reviewed, whose period ended within the limit, and whose opinion is not adverse or disclaimed | |
@@ -256,12 +258,41 @@ A rule is something that must hold all the time, and that the program can work o
 py -m assurancemesh.cli rule check
 ```
 
-Figures from another system, such as the age of the oldest critical vulnerability in a scanner, are sent as measurements of an
+Other figures from another system, such as the share of staff who took a course, are sent as measurements of an
 objective (`POST /api/v1/objectives/{id}/measurements`), and a rule holds them against its target. If they stop coming,
 the rule becomes unknown.
 
 Over the API: `/api/v1/rules`, with `/versions` under one, and `POST /api/v1/rule-checks` to keep the answers.
 `rule list` and `rule status RULE-01` show them on the command line.
+
+## Vulnerability scans
+
+An export from Qualys, Nessus, OpenVAS, Defender or another scanner, as CSV or .xlsx (at most 20 MB). The first command
+writes nothing; `--apply` stores it. On the *Vulnerability scans* page you see the same before you save.
+
+```powershell
+py -m assurancemesh.cli scan import D:\scan.csv --source "Nessus, operation" --date 2026-12-27 --complete --control PATCH-01
+```
+
+- **What it needs:** a host, a vulnerability (or a CVE) and a severity in each row. Useful when it is there: the scanner's
+  number (QID, plugin id), CVE, when it was first found, and status. The column names are recognised in English, and the most
+  common ones in Danish.
+- **Severity:** words, CVSS scores or Qualys levels 1-5. Numbers without decimals and none above 5 are read as Qualys levels,
+  unless the column is called CVSS. What is only information is counted and not followed.
+- **Source:** the same name each time. It says which scan this is, so that it is compared with the one before. Two scans that
+  cover different things are two sources.
+- **`--complete`:** the scan covered everything this source covers, so what it no longer has is fixed. Do not use it for an
+  export that was filtered. You are told when a host with open vulnerabilities is not in the file: it may have been off.
+- **How long it has been open** counts from *first found* in the file, or else from the first scan that has it. What was there
+  already in the first scan, without a date, has an unknown age, and the rule says so. One that comes back counts from the
+  first time.
+- **Dates:** `2026-03-31`, `31.3.2026` or a date cell. `03/04/2026` is read when another date in the file shows the order, or
+  with `--date-order DMY` or `MDY`.
+- **A row that cannot be read** stops the import, so that a vulnerability is never lost unnoticed.
+- **An accepted risk** cannot be recorded on a vulnerability. It keeps counting; record the acceptance on a finding.
+
+A script can send the scan as a list to `POST /api/v1/scans` (at most 20 MB). `GET /api/v1/scan-sources` shows what is open, as
+`scan list` and `scan status` do. RiskMesh has its own import, for its KRIs: AssuranceMesh does not send scans to it.
 
 ## Tasks
 

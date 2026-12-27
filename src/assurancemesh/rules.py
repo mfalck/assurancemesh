@@ -20,11 +20,24 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from . import models
-from .models import AssuranceReport, Control, ControlTest, Evidence, Finding, Rule, RuleCheck, RuleVersion
+from .models import (
+    AssuranceReport,
+    Control,
+    ControlTest,
+    Evidence,
+    Finding,
+    Rule,
+    RuleCheck,
+    RuleVersion,
+    Scan,
+    ScanSource,
+    Vulnerability,
+)
 
 LONGEST = 3650                                 # days
 STATEMENTS = {
     "FINDINGS_OPEN": "No finding of severity {severity} or worse has been open for more than {days} days",
+    "VULNERABILITIES_OPEN": "No vulnerability of severity {severity} or worse has been open for more than {days} days",
     "PROOF_AGE": "Each control has proof that it ran, at most {days} days old",
     "TEST_AGE": "The newest test of each control did not fail, and is at most {days} days old",
     "REPORT_AGE": "Each control is covered by a reviewed assurance report whose period ended at most {days} days ago",
@@ -34,6 +47,7 @@ STATEMENTS = {
 # those that only explain it
 AGAINST = {
     "FINDING_LATE": "{what}: open for {days} days",
+    "VULNERABILITIES_LATE": "{what}: {count} open too long. The oldest, for {days} days: {example}",
     "NO_PROOF": "{what}: no proof with a period",
     "PROOF_OLD": "{what}: the newest proof is from {date}",
     "TEST_FAILED": "{what}: the newest test failed, {date}",
@@ -46,6 +60,10 @@ MISSING = {
     "NEVER_LOOKED": "{what}: nothing shows that anyone looked",
     "LOOKED_LONG_AGO": "{what}: the newest that shows that someone looked is from {date}",
     "NO_CONTROL_NAMED": "{what}: open for {days} days and names no control, so it may belong here",
+    "NO_SCAN": "{what}: no scan is about it",
+    "NO_COMPLETE_SCAN": "{what}: no complete scan, so it may have missed some",
+    "SCAN_OLD": "{what}: the newest complete scan is from {date}",
+    "AGE_UNKNOWN": "{what}: {count} open, where nothing says when they were first found",
     "NO_TEST": "{what}: no test of whether it works",
     "TEST_OLD": "{what}: the newest test is from {date}",
     "NO_MEASUREMENT": "{what}: no measurement",
@@ -58,6 +76,7 @@ NOTES = {
     "RETIRED": "{what}: retired, so it is left out",
     "WITH_EXCEPTIONS": "{what}: the newest test passed with exceptions, {date}",
 }
+LOOKS = ("FINDINGS_OPEN", "VULNERABILITIES_OPEN")      # those with a severity, that need someone to have looked lately
 REASONS = {**AGAINST, **MISSING, **NOTES}
 SETTINGS = ("days", "severity", "fresh_days", "control_ids", "objective_id")
 
@@ -95,6 +114,16 @@ class Recorded:
         self.reports = [r for r in s.scalars(select(AssuranceReport))
                         if r.reviewed_by and r.period_end and r.period_end <= on]
         self.findings = [f for f in s.scalars(select(Finding)) if f.state not in ("VERIFIED", "CLOSED")]
+        self.sources = [x for x in s.scalars(select(ScanSource).order_by(ScanSource.name)) if x.state == "ACTIVE"]
+        self.whole_scans: Dict[str, dt.date] = {}                # source -> the day of its newest complete scan
+        for source_id, day in s.execute(select(Scan.source_id, Scan.scanned_on).where(Scan.complete)):
+            if day <= on:
+                self.whole_scans[source_id] = max(day, self.whole_scans.get(source_id, day))
+        self.open: Dict[str, List[Any]] = {}
+        for v in s.execute(select(
+                Vulnerability.source_id, Vulnerability.severity, Vulnerability.first_found, Vulnerability.dated,
+                Vulnerability.host, Vulnerability.title).where(Vulnerability.state == "OPEN")):
+            self.open.setdefault(v.source_id, []).append(v)
 
     def age(self, day: dt.date) -> int:
         return (self.on - day).days
@@ -129,6 +158,8 @@ class Recorded:
             return [*out, _because("NOTHING_ACTIVE")]
         if kind == "FINDINGS_OPEN":
             return [*out, *self._findings(v), *(r for c, name in active for r in self._sources(c, name, v))]
+        if kind == "VULNERABILITIES_OPEN":
+            return [*out, *self._scanned(active, v)]
         one = {"PROOF_AGE": self._proof, "TEST_AGE": self._tests, "REPORT_AGE": self._reports}[kind]
         return [*out, *(r for c, name in active for r in one(c.id, name, v.days))]
 
@@ -147,6 +178,28 @@ class Recorded:
                     out.append(_because("ACCEPTED", what, date=until))
             else:
                 out.append(_because("FINDING_LATE" if f.control_id else "NO_CONTROL_NAMED", what, days=days))
+        return out
+
+    def _scanned(self, active: Sequence[Tuple[Control, str]], v: RuleVersion) -> List[Dict[str, Any]]:
+        """Each control needs a scan that is about it, and every such scan must be complete and new enough."""
+        out = [_because("NO_SCAN", name) for c, name in active if not any(c.id in x.control_ids for x in self.sources)]
+        ids = {c.id for c, _ in active}
+        bad = models.SEVERITY[models.SEVERITY.index(str(v.severity)):]
+        for source in (x for x in self.sources if ids & set(x.control_ids)):
+            mine = sorted((x for x in self.open.get(source.id, []) if x.severity in bad),
+                          key=lambda x: (x.first_found, x.host, x.title))
+            late = [x for x in mine if self.age(x.first_found) > v.days]
+            if late:
+                out.append(_because("VULNERABILITIES_LATE", source.name, count=len(late),
+                                    days=self.age(late[0].first_found), example=f"{late[0].title} ({late[0].host})"))
+            unsure = sum(1 for x in mine if not x.dated and self.age(x.first_found) <= v.days)
+            if unsure:
+                out.append(_because("AGE_UNKNOWN", source.name, count=unsure))
+            day = self.whole_scans.get(source.id)
+            if day is None:
+                out.append(_because("NO_COMPLETE_SCAN", source.name))
+            elif self.age(day) > (v.fresh_days or 0):
+                out.append(_because("SCAN_OLD", source.name, date=day))
         return out
 
     def _sources(self, control: Control, name: str, v: RuleVersion) -> List[Dict[str, Any]]:
@@ -226,8 +279,9 @@ class Rules:
     def create_rule(self, key: str, title: str, kind: str, owner: str, days: int, *, severity: Optional[str] = None,
                     fresh_days: Optional[int] = None, control_ids: Sequence[str] = (),
                     objective_id: Optional[str] = None, **fields: Any) -> Rule:
-        """`days` is the rule's limit. FINDINGS_OPEN also needs the least severity it is about, and `fresh_days`: how
-        old the newest sign that someone looked may be, before the answer is unknown."""
+        """`days` is the rule's limit. FINDINGS_OPEN and VULNERABILITIES_OPEN also need the least severity they are
+        about, and `fresh_days`: how old the newest sign that someone looked, or the newest complete scan, may be
+        before the answer is unknown."""
         with self.write() as s:
             one_of(kind, models.RULE_KINDS, "The kind")
             r = Rule(key=_text(key), title=_text(title), kind=kind, owner=_text(owner))
@@ -260,7 +314,7 @@ class Rules:
 
     def _rule_version(self, s: Session, r: Rule, number: int, reason: Optional[str], *, days: Any, severity: Any,
                       fresh_days: Any, control_ids: Any, objective_id: Any) -> RuleVersion:
-        findings, objective = r.kind == "FINDINGS_OPEN", r.kind == "OBJECTIVE_TARGET"
+        findings, objective = r.kind in LOOKS, r.kind == "OBJECTIVE_TARGET"
         for value in (days, *((fresh_days,) if findings else ())):
             if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= LONGEST:
                 raise ValidationError(f"The number of days must be a whole number from 1 to {LONGEST}.")

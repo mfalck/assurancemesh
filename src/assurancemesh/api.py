@@ -22,7 +22,7 @@ from fastapi import APIRouter, Body, Depends, FastAPI, Header, Query, Request
 from fastapi.responses import JSONResponse, Response
 from sqlalchemy import inspect as sa_inspect
 
-from . import models
+from . import models, read_scan
 from .service import ROLES, AssuranceMesh
 from .sso import SESSION_TOKEN, SsoSettings
 
@@ -56,7 +56,7 @@ def create_app(am: AssuranceMesh, *, open_without_token: bool = False, allowed_h
                   redoc_url=None, openapi_url="/openapi.json" if docs else None)
     if open_without_token:
         app.add_middleware(HostCheckMiddleware, allowed=allowed_hosts)
-    app.add_middleware(BodyLimitMiddleware, larger={})
+    app.add_middleware(BodyLimitMiddleware, larger={"/api/v1/scans": read_scan.MAX_BYTES})
     app.add_middleware(SecurityHeadersMiddleware, docs=docs)
     app.add_middleware(CorrelationIdMiddleware)
     sign_ins = single_sign_on.SignIns()
@@ -320,6 +320,34 @@ def create_app(am: AssuranceMesh, *, open_without_token: bool = False, allowed_h
     @needs("editor")
     def check_rules() -> Any:
         return as_dict(am.check_rules())
+
+    # -- vulnerability scans ---------------------------------------------------------------------------------
+
+    @v1.get("/scan-sources")
+    @needs("viewer")
+    def list_scan_sources() -> Any:
+        return as_dict(am.scan_sources())
+
+    @v1.get("/scan-sources/{source}")
+    @needs("viewer")
+    def get_scan_source(source: str, worst: int = 200) -> Any:
+        return as_dict(am.scan_source(source, worst))
+
+    @v1.patch("/scan-sources/{source}")
+    @needs("editor")
+    def update_scan_source(source: str, body: Dict[str, Any] = Body(...)) -> Any:
+        return as_dict(am.update_scan_source(source, am.caller.reason, **body))
+
+    @v1.post("/scans", status_code=201)
+    @needs("editor")
+    def store_scan(body: Dict[str, Any] = Body(...)) -> Any:
+        """A scan from a program: its vulnerabilities as a list, not a file."""
+        b = dict(body)
+        file = read_scan.from_records(_pop(b, "vulnerabilities"), b.pop("date_order", None))
+        unknown = set(b) - {"source", "scanned_on", "complete", "control_ids"}
+        if unknown:
+            raise ValidationError(f"Unknown fields: {', '.join(sorted(unknown))}.")
+        return as_dict(am.store_scan(file, _pop(b, "source"), _pop(b, "scanned_on"), **b))
 
     # -- findings, reports, evidence ------------------------------------------------------------------------
 
