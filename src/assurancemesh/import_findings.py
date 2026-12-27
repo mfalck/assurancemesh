@@ -23,7 +23,7 @@ from sqlalchemy.orm import Session
 from . import models, sheets
 from .models import AssuranceReport, Control, Finding
 from .service import AssuranceMesh
-from .sheets import MAX_BYTES, Item, Row, Sheet, code_of, day_of, headers, plain, text_of, title_from
+from .sheets import MAX_BYTES, SEVERITIES, Item, Row, Sheet, code_of, day_of, headers, plain, text_of, title_from
 
 __all__ = ["FIELDS", "MAX_BYTES", "Item", "Row", "Sheet", "apply", "headers", "plan", "read"]
 
@@ -52,10 +52,6 @@ HEADERS: Dict[str, Tuple[str, ...]] = {
     "source": ("source", "source type", "finding type", "type", "kilde"),
 }
 LIMITS = {"title": 300, "description": 30_000, "owner": 200}
-SEVERITIES = {
-    "critical": "CRITICAL", "urgent": "CRITICAL", "kritisk": "CRITICAL", "high": "HIGH", "serious": "HIGH",
-    "important": "HIGH", "høj": "HIGH", "alvorlig": "HIGH", "medium": "MEDIUM", "moderate": "MEDIUM",
-    "middel": "MEDIUM", "mellem": "MEDIUM", "low": "LOW", "minor": "LOW", "lav": "LOW", "mindre": "LOW"}
 STATES = {
     "open": "OPEN", "new": "OPEN", "åben": "OPEN", "åbent": "OPEN", "ny": "OPEN", "in progress": "IN_REMEDIATION",
     "ongoing": "IN_REMEDIATION", "in remediation": "IN_REMEDIATION", "i gang": "IN_REMEDIATION",

@@ -4,6 +4,10 @@
 
 ### Added
 
+- Vulnerability scans: an export from any scanner, as CSV or Excel, is followed from scan to scan, with how long each
+  vulnerability has been open. A new kind of rule answers whether they are fixed in time, and is unknown when the scan is
+  too old or not complete, or when nothing says how old a vulnerability is. On the new *Vulnerability scans* page, with
+  `scan import`, `scan list` and `scan status`, and over the API (`/scans`, `/scan-sources`).
 - Rules that are checked automatically, such as "no critical finding open for more than 14 days": about findings, proof,
   tests, assurance reports and the measurements of a control objective. A rule is met, not met or unknown, says why, and is
   unknown when what would show it is missing or too old. It changes no conclusion. New limits are a version with a reason,

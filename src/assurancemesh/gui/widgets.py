@@ -66,9 +66,12 @@ POLICY_EXCEPTION = {"REQUESTED": "Waiting for approval", "APPROVED": "Approved, 
                     "IN_FORCE": "In force", "EXPIRED": "Past its last day", "REJECTED": "Rejected", "ENDED": "Ended"}
 EXCEPTION_DECISION = {"APPROVED": "Approved", "REJECTED": "Rejected", "ENDED": "Ended"}
 TASK_DECISION = {"APPROVED": "Approved", "SENT_BACK": "Sent back"}
-RULE_KIND = {"FINDINGS_OPEN": "Findings not open for too long", "PROOF_AGE": "New enough proof that it ran",
+RULE_KIND = {"FINDINGS_OPEN": "Findings not open for too long",
+             "VULNERABILITIES_OPEN": "Vulnerabilities not open for too long",
+             "PROOF_AGE": "New enough proof that it ran",
              "TEST_AGE": "New enough test that did not fail", "REPORT_AGE": "New enough assurance report",
              "OBJECTIVE_TARGET": "The measurement reaches the target"}
+DATE_ORDER = {"DMY": "The day is first: 3 April", "MDY": "The month is first: 4 March"}
 RULE_OUTCOME = {"MET": "Met", "NOT_MET": "Not met", "UNKNOWN": "Unknown"}
 REPORT_KIND = {"ISAE_3402": "ISAE 3402", "ISAE_3000": "ISAE 3000", "SOC_1": "SOC 1", "SOC_2": "SOC 2", "SOC_3": "SOC 3",
                "ISO_27001_CERTIFICATE": "ISO 27001 certificate", "PENETRATION_TEST": "Penetration test",

@@ -2,11 +2,15 @@
 exceptions, findings, reports and evidence.
 What a person concludes is never filled in for them."""
 
+from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
-from PySide6.QtWidgets import QCheckBox, QComboBox, QHBoxLayout, QLineEdit, QWidget
+from coremesh.errors import DomainError
+from coremesh.files import read_at_most
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QCheckBox, QComboBox, QFileDialog, QHBoxLayout, QLineEdit, QWidget
 
-from .. import import_report
+from .. import import_report, read_scan, rules, scans
 from ..service import AssuranceMesh
 from .i18n import tr, tr_message
 from .widgets import (
@@ -14,6 +18,7 @@ from .widgets import (
     COMPARISON,
     CONCLUSION,
     CONTROL_STATE,
+    DATE_ORDER,
     DIMENSION,
     EVIDENCE,
     EXCEPTION_DECISION,
@@ -39,6 +44,7 @@ from .widgets import (
     button,
     day_of,
     decimal_of,
+    guarded,
     label,
     lines_of,
     natural,
@@ -648,7 +654,7 @@ class RuleForm(Form):
     def show_fields(self, *_: Any) -> None:
         """Only what this kind of rule uses."""
         kind = self.rule.kind if self.rule else self.kind.currentData()
-        for field, used in ((self.severity, kind == "FINDINGS_OPEN"), (self.fresh, kind == "FINDINGS_OPEN"),
+        for field, used in ((self.severity, kind in rules.LOOKS), (self.fresh, kind in rules.LOOKS),
                             (self.controls, kind != "OBJECTIVE_TARGET"), (self.objective, kind == "OBJECTIVE_TARGET")):
             self.form.setRowVisible(field, used)
 
@@ -657,7 +663,7 @@ class RuleForm(Form):
         if kind == "OBJECTIVE_TARGET":
             return {**out, "objective_id": self.objective.currentData()}
         out["control_ids"] = self.controls.ticked()
-        if kind == "FINDINGS_OPEN":
+        if kind in rules.LOOKS:
             out.update(severity=self.severity.currentData(),
                        fresh_days=number_of(self.fresh, tr("Someone must have looked within days")))
         return out
@@ -682,6 +688,131 @@ class RuleForm(Form):
                                        fields.pop("owner") or "", said.pop("days"), **said, **fields)
         new = changed(r, {**fields, "state": self.state.currentData()})
         return self.am.update_rule(r.id, words_of(self.reason), **new) if new else r
+
+
+class ScanForm(Form):
+    """An export from a scanner. What it would change is shown before it is stored."""
+
+    def __init__(self, parent: Optional[QWidget], am: AssuranceMesh, source: Optional[Dict[str, Any]] = None):
+        super().__init__(parent, tr("New scan"), tr(
+            "A CSV or Excel export with a host, a vulnerability and a severity in each row, from Qualys, Nessus, "
+            "OpenVAS, Defender or another scanner. The file is not kept, only its name and checksum."))
+        self.am = am
+        self.scan: Optional[read_scan.ScanFile] = None
+        self.path = ""
+        self.sources = {x["name"]: x for x in am.scan_sources() if x["state"] == "ACTIVE"}
+        self.file = label(tr("No file chosen"), "muted")
+        line = QHBoxLayout()
+        line.addWidget(button(tr("Choose file…"), self.choose_file))
+        line.addWidget(self.file, 1)
+        self.form.addRow(tr("File"), line)
+        self.source = QComboBox()
+        self.source.setEditable(True)
+        self.source.addItems(sorted(self.sources, key=natural))
+        self.source.setCurrentText(source["name"] if source else "")
+        written = self.source.lineEdit()
+        if written is not None:
+            written.setPlaceholderText(tr("the same name each time, e.g. Nessus, operation"))
+        self.form.addRow(tr("Which scan it is"), self.source)
+        self.day = self.line(tr("Scanned on"), None, tr("a date, e.g. 2026-03-31"))
+        self.order = self.pick(tr("03/04/2026 in the file"), DATE_ORDER, everything=tr("Read from the file"))
+        self.complete = QCheckBox(tr("It covered everything that this scan covers: what is no longer in the file is "
+                                     "fixed"))
+        self.form.addRow("", self.complete)
+        self.controls = control_ticks(am, source["control_ids"] if source else [])
+        self.form.addRow(tr("Controls it is about"), self.controls)
+        self.said = label("", "muted")
+        self.form.addRow(tr("What happens"), self.said)
+        self.source.currentTextChanged.connect(self.known_source)
+        self.source.currentTextChanged.connect(self.preview)
+        self.day.editingFinished.connect(self.preview)
+        self.order.currentIndexChanged.connect(self.read_file)
+        self.complete.toggled.connect(self.preview)
+        self.controls.itemChanged.connect(self.preview)
+        self.preview()
+
+    def choose_file(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(self, tr("Choose file…"), "", tr("Scans") + " (*.csv *.txt *.tsv *.xlsx)")
+        if path:
+            self.open_file(path)
+
+    def open_file(self, path: str) -> None:
+        self.path = path
+        self.file.setText(Path(path).name)
+        self.read_file()
+
+    def read_file(self, *_: Any) -> None:
+        self.scan = None
+        if self.path:
+            ok, found = guarded(self, lambda: read_scan.read(
+                read_at_most(self.path, read_scan.MAX_BYTES), self.path, self.order.currentData()))
+            self.scan = found if ok else None
+        self.preview()
+
+    def known_source(self, name: str) -> None:
+        """The controls of a scan that is here already."""
+        if name in self.sources:
+            mine = set(self.sources[name]["control_ids"])
+            self.controls.blockSignals(True)
+            for i in range(self.controls.count()):
+                item = self.controls.item(i)
+                item.setCheckState(Qt.CheckState.Checked if item.data(Qt.ItemDataRole.UserRole) in mine
+                                   else Qt.CheckState.Unchecked)
+            self.controls.blockSignals(False)
+
+    def preview(self, *_: Any) -> None:
+        """What storing it would do, or why it cannot be stored yet."""
+        self.save_button.setEnabled(False)
+        if self.scan is None:
+            self.said.setText(tr("Choose a file to see what it would change."))
+            return
+        try:
+            x = self.am.plan_scan(*self._said()[0], **self._said()[1])
+        except (DomainError, ValueError) as e:
+            self.said.setText(tr_message(str(e)))
+            return
+        self.said.setText("\n".join([scan_result(x), *(f"• {scan_note(n)}" for n in x["notes"])]))
+        self.save_button.setEnabled(True)
+
+    def _said(self) -> Tuple[Tuple[Any, ...], Dict[str, Any]]:
+        return ((self.scan, self.source.currentText(), day_of(self.day, tr("Scanned on"))),
+                {"complete": self.complete.isChecked(), "control_ids": self.controls.ticked()})
+
+    def save(self) -> Any:
+        if self.scan is None:
+            raise ValueError(tr("Choose a file to see what it would change."))
+        args, more = self._said()
+        return self.am.store_scan(*args, **more)
+
+
+def scan_result(x: Dict[str, Any]) -> str:
+    return tr("{new} new, {reopened} came back, {still_open} still open, {fixed} fixed.", **{
+        k: x[k] for k in ("new", "reopened", "still_open", "fixed")})
+
+
+def scan_note(note: Dict[str, Any]) -> str:
+    return tr(scans.NOTES[note["code"]], **{k: v for k, v in note.items() if k not in ("code", "text")})
+
+
+class ScanSourceForm(Form):
+    """What is recorded about a scan that is made again and again."""
+
+    def __init__(self, parent: Optional[QWidget], am: AssuranceMesh, source: Any):
+        super().__init__(parent, tr("Edit {key}", key=source.name))
+        self.am, self.source = am, source
+        self.name = self.line(tr("Name"), source.name)
+        self.controls = control_ticks(am, source.control_ids)
+        self.form.addRow(tr("Controls it is about"), self.controls)
+        self.state = self.pick(tr("State"), CONTROL_STATE, source.state)
+        self.reason = self.line(tr("Why"), None, tr("needed when it is retired or taken up again"))
+        self.notes = self.words(tr("Notes"), source.notes, height=50)
+
+    def save(self) -> Any:
+        new = changed(self.source, {"name": words_of(self.name) or "", "state": self.state.currentData(),
+                                    "notes": words_of(self.notes)})
+        if set(self.controls.ticked()) != set(self.source.control_ids):
+            new["control_ids"] = self.controls.ticked()
+        return self.am.update_scan_source(self.source.id, words_of(self.reason), **new) if new else self.source
 
 
 class PolicyForm(Form):
