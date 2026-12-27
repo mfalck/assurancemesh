@@ -20,7 +20,7 @@ from coremesh.files import read_at_most
 from coremesh.http.host_check import is_local
 from coremesh.urls import without_password
 
-from . import __version__, db, models, read_scan
+from . import __version__, db, models, read_scan, sampling
 from .api import as_dict, create_app
 from .service import AssuranceMesh
 
@@ -106,6 +106,15 @@ def build_parser() -> argparse.ArgumentParser:
     rule.add_parser("list", help="every rule with its answer now; keeps nothing").add_argument("--search")
     rule.add_parser("status", help="a rule, why it answers as it does, and its history").add_argument("rule")
     rule.add_parser("check", help="work out every rule and keep the answers; can be run each day")
+    sample = sub.add_parser("sample", help="how many items to test in a control, or what a sample shows")
+    sample.add_argument("--population", type=int, help="how many there are (without: many)")
+    sample.add_argument("--tolerable", type=float, default=100 * sampling.TOLERABLE, metavar="PERCENT",
+                        help="the share of all the items that may not be wrong (default 5)")
+    sample.add_argument("--confidence", type=float, default=100 * sampling.CONFIDENCE, metavar="PERCENT",
+                        help="how sure to be (default 95)")
+    sample.add_argument("--expected", type=int, default=0, help="exceptions the sample must have room for (default 0)")
+    sample.add_argument("--tested", type=int, help="a test that was made: how many were tested")
+    sample.add_argument("--exceptions", type=int, default=0, help="and how many were not as they should be")
     scan = sub.add_parser("scan", help="vulnerability scans").add_subparsers(dest="scan_command", required=True)
     si = scan.add_parser("import", help="an export from Qualys, Nessus, OpenVAS, Defender or another scanner: first "
                                         "only what would happen")
@@ -359,6 +368,19 @@ def _run(args: argparse.Namespace) -> int:
             print(f"{row['key']:<18} {row['outcome'] or 'RETIRED':<8} {row['statement']}")
             for reason in row["reasons"]:
                 print(f"{'':<27} {reason['text']}")
+        return 0
+    if args.command == "sample":
+        confidence = args.confidence / 100
+        if args.tested is not None:
+            r = sampling.what_it_shows(args.tested, args.exceptions, args.population, confidence)
+            print(f"{r['exceptions']} exceptions in {r['sample']} tested: with {confidence:.0%} confidence at most "
+                  f"{r['at_most']:.1%} of them all are wrong" + (f" ({r['items']} of {r['population']})."
+                                                                 if r["items"] is not None else "."))
+        else:
+            r = sampling.sample_size(args.tolerable / 100, confidence, args.population, args.expected)
+            print(f"Test {'all ' if r['all'] else ''}{r['sample']}. With at most {r['expected']} exceptions it shows, "
+                  f"with {confidence:.0%} confidence, that fewer than {r['tolerable']:.1%} of them all are wrong.")
+        print("This holds when the items are picked at random.")
         return 0
     if args.command == "scan":
         return _scan(am, args)

@@ -896,5 +896,8 @@
  "it has no severity": "den har ingen alvor",
  "the severity {} is not known": "alvoren {} er ukendt",
  "the date {} is not known": "datoen {} er ukendt",
- "the date {} can be read in two ways: say whether the day or the month is first": "datoen {} kan læses på to måder: Vælg, om dagen eller måneden står først"
+ "the date {} can be read in two ways: say whether the day or the month is first": "datoen {} kan læses på to måder: Vælg, om dagen eller måneden står først",
+ "All of them were tested.": "Alle blev testet.",
+ "If they were picked at random: with 95% confidence at most {most}% of them all are wrong.": "Hvis de er udvalgt tilfældigt: Med 95 % sikkerhed er højst {most} % af dem alle forkerte.",
+ "Test {n} picked at random: without exceptions they show, with 95% confidence, that fewer than 5% of them all are wrong.": "Test {n} tilfældigt udvalgte: Uden afvigelser viser de med 95 % sikkerhed, at under 5 % af dem alle er forkerte."
 }

@@ -4,6 +4,10 @@
 
 ### Added
 
+- How many items to test in a control: the test form says how many are needed, from the population, and what the sample
+  shows of them all when it is recorded, e.g. "at most 4.9% are wrong" after 60 without exceptions. Also with
+  `assurancemesh sample` and over the API (`/sample-size`, `/sample-result`), for another tolerable share or confidence.
+  It chooses no result and changes no conclusion.
 - Vulnerability scans: an export from any scanner, as CSV or Excel, is followed from scan to scan, with how long each
   vulnerability has been open. A new kind of rule answers whether they are fixed in time, and is unknown when the scan is
   too old or not complete, or when nothing says how old a vulnerability is. On the new *Vulnerability scans* page, with

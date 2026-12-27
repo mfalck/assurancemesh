@@ -372,6 +372,8 @@ class ControlsPage(ListPage):
             said = (tests[t.id], of, places.get(t.implementation_id or "", ""), counted, t.performed_by)
             out += [noted(" · ".join(x for x in said if x), "#b91c1c" if t.result == "FAILED" else "#111827"),
                     wording(t.description)]
+            if t.sample_size and t.dimension == "OPERATING_EFFECTIVENESS":
+                out.append(noted(dialogs.sample_text(t.sample_size, t.exceptions, t.population)))
         findings = [f"{f.key} {f.title} ({tr(FINDING_STATE[f.state])})" for f in d["findings"]]
         excepted = [exception_line(x) for x in d["exceptions"] if x["state"] in COUNTS or x["state"] == "EXPIRED"]
         for name, lines in ((tr("Policy exceptions"), excepted), (tr("Findings"), findings),

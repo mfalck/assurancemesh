@@ -22,7 +22,7 @@ from fastapi import APIRouter, Body, Depends, FastAPI, Header, Query, Request
 from fastapi.responses import JSONResponse, Response
 from sqlalchemy import inspect as sa_inspect
 
-from . import models, read_scan
+from . import models, read_scan, sampling
 from .service import ROLES, AssuranceMesh
 from .sso import SESSION_TOKEN, SsoSettings
 
@@ -171,6 +171,21 @@ def create_app(am: AssuranceMesh, *, open_without_token: bool = False, allowed_h
     def record_test(control: str, body: Dict[str, Any] = Body(...)) -> Any:
         b = dict(body)
         return as_dict(am.record_test(control, _pop(b, "method"), _pop(b, "result"), _pop(b, "performed_by"), **b))
+
+    @v1.get("/sample-size")
+    @needs("viewer")
+    def sample_size(tolerable: float = sampling.TOLERABLE, confidence: float = sampling.CONFIDENCE,
+                    population: Optional[int] = Query(None, le=10_000_000), expected: int = 0) -> Any:
+        """How many items to test. Shares are between 0 and 1. Keeps nothing."""
+        return sampling.sample_size(tolerable, confidence, population, expected)
+
+    @v1.get("/sample-result")
+    @needs("viewer")
+    def sample_result(sample: int = Query(..., le=10_000_000), exceptions: int = Query(0, le=10_000),
+                      population: Optional[int] = Query(None, le=10_000_000),
+                      confidence: float = sampling.CONFIDENCE) -> Any:
+        """The most that can be wrong among all the items, given what a random sample showed. Keeps nothing."""
+        return sampling.what_it_shows(sample, exceptions, population, confidence)
 
     @v1.post("/controls/{control}/assessments", status_code=201)
     @needs("editor")
