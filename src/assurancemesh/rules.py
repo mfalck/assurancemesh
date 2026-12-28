@@ -68,6 +68,7 @@ MISSING = {
     "SCAN_EMPTY": "{what}: the complete scan of {date} had nothing in it, and nobody has confirmed that it is right",
     "SCAN_OLD": "{what}: the newest complete scan is from {date}",
     "AGE_UNKNOWN": "{what}: {count} open, where nothing says when they were first found",
+    "REPORT_TYPE_1": "{what}: the report is a type 1, which says nothing about whether the control works, {date}",
     "NO_TEST_THERE": "{what}: no test of whether it works there",
     "NO_TEST": "{what}: no test of whether it works",
     "TEST_OLD": "{what}: the newest test is from {date}",
@@ -79,6 +80,10 @@ MISSING = {
 NOTES = {
     "ACCEPTED": "{what}: the risk is accepted until {date}, so it is not counted",
     "RETIRED": "{what}: retired, so it is left out",
+    "REPORT_QUALIFIED": "{what}: the newest report has reservations, {date}",
+    "REPORT_EXCEPTIONS": "{what}: the newest report names {count} controls with exceptions, {date}",
+    "REPORT_LEAVES_OUT": "{what}: the newest report does not cover {example}",
+    "BRIDGE_LETTER": "{what}: the supplier's own letter covers to {date}. It is not an auditor's, so it does not count",
     "WITH_EXCEPTIONS": "{what}: the newest test passed with exceptions, {date}",
 }
 LOOKS = ("FINDINGS_OPEN", "VULNERABILITIES_OPEN")      # those with a severity, that need someone to have looked lately
@@ -285,7 +290,11 @@ class Recorded:
             if i.control_id == control_id and i.state == "IMPLEMENTED" and who \
                     and not {str(who.get("id")), str(who.get("label"))} & set(by_whom):
                 out.append(_because("NO_REPORT", f"{name}, {who.get('label') or i.scope}"))
-        for reports in by_whom.values():
+        for every in by_whom.values():
+            reports = [r for r in every if r.report_type != "TYPE_1"]
+            if not reports:
+                out.append(_because("REPORT_TYPE_1", name, date=max(r.period_end for r in every if r.period_end)))
+                continue
             newest = max(r.period_end for r in reports if r.period_end)
             label = (reports[0].subject or {}).get("label") if len(by_whom) > 1 else None
             what = f"{name}, {label}" if label else name
@@ -293,6 +302,15 @@ class Recorded:
                 out.append(_because("REPORT_ADVERSE", what, date=newest))
             elif self.age(newest) > days:
                 out.append(_because("REPORT_OLD", what, date=newest))
+            for r in (r for r in reports if r.period_end == newest):
+                if r.opinion == "QUALIFIED":
+                    out.append(_because("REPORT_QUALIFIED", what, date=newest))
+                if r.exceptions:
+                    out.append(_because("REPORT_EXCEPTIONS", what, date=newest, count=len(r.exceptions)))
+                if r.carve_outs:
+                    out.append(_because("REPORT_LEAVES_OUT", what, example=" ".join(r.carve_outs.split())[:200]))
+                if r.bridge_until:
+                    out.append(_because("BRIDGE_LETTER", what, date=r.bridge_until))
         return out
 
     def _objective(self, days: int, o: Dict[str, Any]) -> List[Dict[str, Any]]:

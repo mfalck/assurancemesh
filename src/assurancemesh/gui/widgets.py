@@ -283,6 +283,16 @@ class Form(QDialog):
         self.form.addRow(name, out)
         return out
 
+    def _pair(self, name: str, first: Any, hint: str, second: Any, other: str) -> Tuple[QLineEdit, QLineEdit]:
+        """Two fields on one line: the form must fit a small screen."""
+        row, out = QHBoxLayout(), (QLineEdit(first or ""), QLineEdit(second or ""))
+        for field, text in zip(out, (hint, other), strict=True):
+            field.setPlaceholderText(text)
+            field.setAccessibleName(f"{name}: {text}")
+            row.addWidget(field)
+        self.form.addRow(name, row)
+        return out
+
     def pick(self, name: str, names: Dict[str, str], current: Optional[str] = None, everything: str = "") -> QComboBox:
         out = choice(names, current, everything)
         self.form.addRow(name, out)

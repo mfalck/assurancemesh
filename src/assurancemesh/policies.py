@@ -65,6 +65,7 @@ class Policies:
     _objective: Any
     _references: Any
     _account: Any
+    _logins: Any
 
     POLICY_FIELDS = ("title", "owner", "provisions", "objective_ids", "control_ids", "state", "notes")
 
@@ -265,7 +266,10 @@ class Policies:
             p = self._policy(s, policy)
             versions = self._policy_versions(s, p.id)
             decided = self._policy_decisions(s, versions)
-            return {"policy": p, "versions": [{"version": v, "state": self._version_state(v, versions, decided, on),
+            wrote, said = self._logins(s, "PolicyVersion"), self._logins(s, "PolicyDecision")
+            return {"policy": p, "same_login": [d.id for v in versions for d in decided[v.id]
+                                                if d.decision == "APPROVED" and wrote.get(v.id) == said.get(d.id)],
+                    "versions": [{"version": v, "state": self._version_state(v, versions, decided, on),
                                                "decisions": decided[v.id]} for v in versions],
                     "exceptions": self.exceptions(policy=p.id), "status": self.policy_status(p.id)}
 
@@ -357,6 +361,7 @@ class Policies:
             for p in of.values():
                 versions = self._policy_versions(s, p.id)
                 current[p.id] = self._in_force(versions, self._policy_decisions(s, versions), on)
+            asked, said = self._logins(s, "PolicyException"), self._logins(s, "ExceptionDecision")
             out: List[Dict[str, Any]] = []
             for x in every:
                 if wanted not in (None, x.policy_id) or (about is not None and about not in (x.control_ids or [])):
@@ -366,6 +371,8 @@ class Policies:
                             "policy": {"id": x.policy_id, "key": of[x.policy_id].key, "title": of[x.policy_id].title},
                             "decisions": decisions.get(x.id, []), "renewed_by": renewed.get(x.id),
                             "version": numbers[x.version_id],
+                            "same_login": [d.id for d in decisions.get(x.id, []) if d.decision == "APPROVED"
+                                           and asked.get(x.id) == said.get(d.id)],
                             "on_current_version": v is not None and v.id == x.version_id})
             return out
 

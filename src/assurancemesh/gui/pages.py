@@ -117,6 +117,9 @@ def noted(text: str, colour: str = "#64748b") -> str:
     return f'<p style="color:{colour}; margin:2px 0">{html.escape(text)}</p>'
 
 
+SAME_LOGIN = "Both sides were recorded from the same login, so the names are all that says they are two people."
+
+
 def signed(by: Any, day: Any, row: Any) -> str:
     """Who said it and when; and when it was recorded, if that was another day."""
     recorded = audit_sql.aware(row.created_at)
@@ -402,7 +405,14 @@ class ControlsPage(ListPage):
             out += [noted(" · ".join(x for x in said if x), "#b91c1c" if t.result == "FAILED" else "#111827"),
                     wording(t.description)]
             if t.sample_size and t.dimension == "OPERATING_EFFECTIVENESS":
-                out.append(noted(dialogs.sample_text(t.sample_size, t.exceptions, t.population)))
+                out.append(noted(dialogs.sample_text(t.sample_size, t.exceptions, t.population, t.selection,
+                                                     t.confidence)))
+                out.append(listing([
+                    (tr("How they were picked"), tr(dialogs.SELECTION[t.selection]) if t.selection else tr("Not said")),
+                    (tr("Picked from"), t.population_source),
+                    (tr("Planned for"), tr("at most {tolerable}% wrong, {expected} exceptions expected",
+                                           tolerable=dialogs.percent(t.tolerable), expected=t.expected_exceptions or 0)
+                     if t.tolerable else None)]))
         findings = [f"{f.key} {f.title} ({tr(FINDING_STATE[f.state])})" for f in d["findings"]]
         excepted = [exception_line(x) for x in d["exceptions"] if x["state"] in COUNTS or x["state"] == "EXPIRED"]
         for name, lines in ((tr("Policy exceptions"), excepted), (tr("Findings"), findings),
@@ -651,6 +661,7 @@ class PoliciesPage(ListPage):
                                                    (tr("Changed because"), of.change_reason)])]
             for a in v["decisions"]:
                 out += [noted(f"{tr(POLICY_DECISION[a.decision])}: {signed(a.decided_by, a.decided_on, a)}", "#111827"),
+                        *([noted(tr(SAME_LOGIN), WARN)] if a.id in d["same_login"] else []),
                         wording(a.comment), listing([(tr("In force from"), a.in_force_from),
                                                      (tr("Review again by"), a.review_by)])]
         for name, ids, names in ((tr("Control objectives"), p.objective_ids, objectives),
@@ -745,6 +756,8 @@ class ExceptionsPage(ListPage):
         for d in row["decisions"]:
             out += [heading(tr(EXCEPTION_DECISION[d.decision])), wording(d.comment),
                     noted(signed(d.decided_by, d.decided_on, d))]
+            if d.id in row["same_login"]:
+                out.append(noted(tr(SAME_LOGIN), WARN))
         return "".join(out)
 
     def show_chosen(self) -> None:
@@ -908,6 +921,8 @@ class TasksPage(ListPage):
             (tr("Finding"), f"{f['key']} {f['title']}"), (tr("State"), tr(TASK_STATE[t.state])),
             (tr("Responsible"), t.owner), (tr("Deadline"), t.due), (tr("Version"), t.version),
             (tr("Done by"), t.done_by), (tr("Done on"), t.done_on), (tr("Evidence"), self.names(t.evidence_ids))])]
+        if row["same_login"]:
+            out.append(noted(tr(SAME_LOGIN), WARN))
         if t.outcome:
             out += [heading(tr("Why it was cancelled") if t.state == "CANCELLED" else tr("What was done")),
                     wording(t.outcome)]
@@ -1021,6 +1036,11 @@ class ReportsPage(ListPage):
             (tr("Expires"), r.expires), (tr("What it covers"), r.scope)]), heading(tr("Review"))]
         out += ([wording(r.conclusion), noted(f"{r.reviewed_by}, {r.reviewed_on}")] if r.reviewed_by
                 else [noted(tr("Not reviewed"), WARN)])
+        for x in reversed(self.am.report_history(r.id)[:-1]):
+            out += [noted(tr("Earlier review")), wording(x.conclusion), noted(f"{x.reviewed_by}, {x.reviewed_on}")]
+        if r.bridge_until:
+            out += [heading(tr("Bridge letter")), wording(f"{r.bridge_reference}, {r.bridge_until}"),
+                    noted(tr("The supplier's own statement, not the auditor's."))]
         for name, lines in (
                 (tr("Controls it covers"), [self.controls.get(i, i) for i in r.control_ids or []]),
                 (tr("Left out"), [r.carve_outs] if r.carve_outs else []),
@@ -1719,10 +1739,10 @@ class FindingsImportPage(WorkbookPage):
 
 
 PAGES: Tuple[Tuple[str, str, Callable[[AssuranceMesh], Page]], ...] = (
+    ("attention", "Needs attention", AttentionPage),
     ("control", "Controls", ControlsPage), ("objective", "Control objectives", ObjectivesPage),
     ("policy", "Policies", PoliciesPage), ("exception", "Policy exceptions", ExceptionsPage),
     ("rule", "Rules", RulesPage),
-    ("attention", "Needs attention", AttentionPage),
     ("finding", "Findings", FindingsPage), ("task", "Tasks", TasksPage),
     ("scan", "Vulnerability scans", ScansPage),
     ("report", "Reports", ReportsPage), ("evidence", "Evidence", EvidencePage),

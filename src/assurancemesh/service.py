@@ -38,6 +38,7 @@ from .models import (
     Objective,
     ObjectiveAssessment,
     ObjectiveVersion,
+    ReportReview,
     Task,
     TaskDecision,
 )
@@ -333,7 +334,11 @@ class AssuranceMesh(Policies, Rules, Scans):
                     implementation_id: Optional[str] = None, dimension: str = "OPERATING_EFFECTIVENESS",
                     performed_on: Any = None, sample_size: Optional[int] = None, population: Optional[int] = None,
                     exceptions: int = 0, period_start: Any = None, period_end: Any = None,
-                    description: Optional[str] = None, evidence_ids: Sequence[str] = ()) -> ControlTest:
+                    description: Optional[str] = None, evidence_ids: Sequence[str] = (),
+                    selection: Optional[str] = None, tolerable: Optional[float] = None,
+                    confidence: Optional[float] = None, expected_exceptions: Optional[int] = None,
+                    population_source: Optional[str] = None) -> ControlTest:
+        """selection, tolerable, confidence, expected_exceptions, population_source: how the sample was planned."""
         with self.write() as s:
             c = self._control(s, control)
             one_of(method, models.TEST_METHODS, "The method")
@@ -343,13 +348,25 @@ class AssuranceMesh(Policies, Rules, Scans):
                 raise ValidationError("Say who performed the test.")
             if implementation_id and self.get(s, Implementation, implementation_id).control_id != c.id:
                 raise ValidationError("The implementation is of another control.")
-            for name, n in (("sample_size", sample_size), ("population", population), ("exceptions", exceptions)):
+            for name, n in (("sample_size", sample_size), ("population", population), ("exceptions", exceptions),
+                            ("expected_exceptions", expected_exceptions)):
                 if n is not None and (not isinstance(n, int) or n < 0):
                     raise ValidationError(f"{name} is a whole number, 0 or more.")
             if sample_size is not None and exceptions > sample_size:
                 raise ValidationError("There cannot be more exceptions than items tested.")
             if population is not None and sample_size is not None and sample_size > population:
                 raise ValidationError("The sample cannot be larger than the population.")
+            if result in ("PASSED", "PASSED_WITH_EXCEPTIONS") and sample_size == 0:
+                raise ValidationError("With nothing tested the control did not pass: NOT_PERFORMED, or leave the "
+                                      "sample empty when no items were counted.")
+            if selection is not None:
+                one_of(selection, models.SELECTIONS, "How the sample was picked")
+                if selection == "ALL" and population is not None and sample_size != population:
+                    raise ValidationError("All of them were not tested: the sample is smaller than the population.")
+            for name, share, low, high in (("tolerable", tolerable, 0.001, 0.5),
+                                           ("confidence", confidence, 0.5, 0.999)):
+                if share is not None and not low <= _number(share, name) <= high:
+                    raise ValidationError(f"{name} is a share between {low:g} and {high:g}.")
             if result == "PASSED" and exceptions:
                 raise ValidationError("A test with exceptions did not simply pass: PASSED_WITH_EXCEPTIONS or FAILED.")
             day = happened(performed_on, "performed_on", "when the test was performed") or today()
@@ -358,7 +375,9 @@ class AssuranceMesh(Policies, Rules, Scans):
                 control_id=c.id, implementation_id=implementation_id, dimension=dimension, method=method,
                 performed_on=day, performed_by=performed_by.strip(),
                 period_start=start, period_end=end, population=population, sample_size=sample_size,
-                exceptions=exceptions, result=result, description=description,
+                exceptions=exceptions, result=result, description=description, selection=selection,
+                tolerable=tolerable, confidence=confidence, expected_exceptions=expected_exceptions,
+                population_source=(population_source or "").strip() or None,
                 evidence_ids=self._evidence(s, evidence_ids)))
 
     def assess(self, control: str, dimension: str, conclusion: str, rationale: str, assessed_by: str, *,
@@ -450,6 +469,7 @@ class AssuranceMesh(Policies, Rules, Scans):
                     dims[d] = {"conclusion": a.conclusion, "assessment_id": a.id, "assessed_on": a.assessed_on,
                                "assessed_by": a.assessed_by, "statement": a.statement,
                                "implementation_id": a.implementation_id,
+                               "period_start": a.period_start, "period_end": a.period_end,
                                "on_current_version": a.control_version_id == version.id,
                                "overdue_review": bool(a.review_by and a.review_by < on),
                                "recorded_on": _day(a), "weak_basis": periods.weak_basis(c, a, of_test, papers),
@@ -479,6 +499,7 @@ class AssuranceMesh(Policies, Rules, Scans):
                 return {"conclusion": worst.conclusion, "assessment_id": worst.id, "assessed_on": worst.assessed_on,
                         "assessed_by": worst.assessed_by, "statement": worst.statement,
                         "implementation_id": worst.implementation_id,
+                        "period_start": worst.period_start, "period_end": worst.period_end,
                         "on_current_version": all(a.control_version_id == version.id for a in standing.values()),
                         "overdue_review": any(a.review_by and a.review_by < on for a in standing.values()),
                         "failed_tests_since": failed, "recorded_on": _day(worst),
@@ -521,6 +542,9 @@ class AssuranceMesh(Policies, Rules, Scans):
                           "last": max((t.performed_on for t in performed), default=None)},
                 "open_findings": {sev: sum(1 for f in open_findings if f.severity == sev) for sev in models.SEVERITY},
                 "severe_findings": severe(None),
+                # the finished periods without proof that it ran, place by place (periods.py)
+                "missing_periods": [{k: v for k, v in x.items() if k != "lacks"}
+                                    for x in periods.missing(c, implementations, tests, papers.values(), on)],
                 "as_of": on, "changed_at": audit_sql.aware(changed)}
 
     @staticmethod
@@ -851,6 +875,15 @@ class AssuranceMesh(Policies, Rules, Scans):
         if f.state in ("VERIFIED", "CLOSED"):
             raise ConflictError("The finding is verified or closed; reopen it to change its tasks.")
 
+    @staticmethod
+    def _logins(s: Session, kind: str, became: Optional[str] = None) -> Dict[str, str]:
+        """From which login each was recorded, by id; `became`: last given that value. Two names typed on one login may
+        be one person."""
+        log = models.AUDIT_LOG
+        q = select(log.c.entity_id, log.c.actor, log.c.actor_id).where(log.c.entity_type == kind).order_by(log.c.seq)
+        q = q.where(log.c.action == "CREATE") if became is None else q.where(log.c.changes.contains(became))
+        return {r.entity_id: r.actor_id or r.actor for r in s.execute(q)}
+
     def _account(self) -> Optional[str]:
         """Who is signed in, whatever name is typed. None without a login: then there is only the name."""
         c = self.caller
@@ -973,10 +1006,14 @@ class AssuranceMesh(Policies, Rules, Scans):
             decisions: Dict[str, List[TaskDecision]] = {}
             for d in s.scalars(select(TaskDecision).order_by(TaskDecision.created_at)):
                 decisions.setdefault(d.task_id, []).append(d)
+            did = self._logins(s, "Task", '"DONE"]')
+            said = self._logins(s, "TaskDecision")
             out: List[Dict[str, Any]] = [
                    {"task": t, "key": f"{f.key}/{t.number}", "finding": {"id": f.id, "key": f.key, "title": f.title},
                     "decisions": decisions.get(t.id, []),
                     "overdue": bool(t.due and t.due < on and t.state in TASK_TO_DO),
+                    "same_login": t.state == "APPROVED" and bool(did.get(t.id)) and did[t.id] == said.get(
+                        decisions[t.id][-1].id if decisions.get(t.id) else ""),
                     "soon": bool(within_days is not None and t.due and t.state in TASK_TO_DO
                                  and on <= t.due <= on + dt.timedelta(days=within_days))}
                    for t, f in s.execute(q)]
@@ -989,7 +1026,8 @@ class AssuranceMesh(Policies, Rules, Scans):
     # -- assurance reports and evidence ------------------------------------------------------------------------
 
     REPORT_FIELDS = ("report_type", "issuer", "subject", "period_start", "period_end", "issued", "expires", "opinion",
-                     "scope", "carve_outs", "user_entity_controls", "exceptions", "control_ids")
+                     "scope", "carve_outs", "user_entity_controls", "exceptions", "control_ids", "bridge_until",
+                     "bridge_reference")
 
     def register_report(self, title: str, kind: str, reference: str, **fields: Any) -> AssuranceReport:
         with self.write() as s:
@@ -1015,22 +1053,57 @@ class AssuranceMesh(Policies, Rules, Scans):
         r.subject = ref(r.subject, "The subject", "contractmesh", ("supplier",)) if r.subject else None
         for c in r.control_ids or []:
             self.get(s, Control, c)
+        if r.bridge_until and not (r.period_end and (r.bridge_reference or "").strip()):
+            raise ValidationError("A bridge letter follows a report's period: give the period's end, and where the "
+                                  "letter is.")
+        if r.bridge_until and r.period_end and r.bridge_until <= r.period_end:
+            raise ValidationError("The bridge letter covers to a day after the report's period.")
+        r.user_entity_refs = _with_ids(r.user_entity_controls or [], r.user_entity_refs or [])
         for e in r.exceptions or []:
             if not (isinstance(e, dict) and str(e.get("text") or "").strip()):
                 raise ValidationError("An exception in a report needs its text.")
 
     def review_report(self, report_id: str, conclusion: str, reviewed_by: str, reviewed_on: Any = None,
                       **fields: Any) -> AssuranceReport:
-        """What the report shows for us, by someone who read it. It shows nothing for a control not in it."""
+        """What the report shows for us, by someone who read it. It shows nothing for a control not in it. The newest
+        review is the report's; the earlier ones stay as history."""
         with self.write() as s:
             r = self.get(s, AssuranceReport, report_id)
+            before = self._report_reviews(s, r, keep=True)
             if not (conclusion or "").strip() or not (reviewed_by or "").strip():
                 raise ValidationError("A review needs its conclusion and who made it.")
-            self._apply(r, fields, ("carve_outs", "user_entity_controls", "exceptions", "control_ids", "scope"))
+            self._apply(r, fields, ("carve_outs", "user_entity_controls", "exceptions", "control_ids", "scope",
+                                    "bridge_until", "bridge_reference"))
             self._check_report(s, r)
             r.conclusion, r.reviewed_by = conclusion.strip(), reviewed_by.strip()
             r.reviewed_on = happened(reviewed_on, "reviewed_on", "when it was reviewed") or today()
+            self._new(s, self._review_of_report(r, len(before) + 1))
             return r
+
+    LOOKED_AT_IN_REPORT = ("opinion", "scope", "carve_outs", "user_entity_controls", "exceptions", "control_ids",
+                           "bridge_until")
+
+    def _review_of_report(self, r: AssuranceReport, number: int) -> ReportReview:
+        said = {name: getattr(r, name) for name in self.LOOKED_AT_IN_REPORT}
+        return ReportReview(
+            report_id=r.id, number=number, conclusion=r.conclusion or "", reviewed_by=r.reviewed_by,
+            reviewed_on=r.reviewed_on or _day(r),
+            looked_at={k: v.isoformat() if isinstance(v, dt.date) else v for k, v in said.items()})
+
+    def _report_reviews(self, s: Session, r: AssuranceReport, keep: bool = False) -> List[ReportReview]:
+        """The reviews, oldest first. One from before there was a history is known from the report itself."""
+        found = list(s.scalars(select(ReportReview).where(ReportReview.report_id == r.id)
+                               .order_by(ReportReview.number)))
+        if not found and r.reviewed_by:
+            found = [self._review_of_report(r, 1)]
+            if keep:
+                self._new(s, found[0])
+        return found
+
+    def report_history(self, report_id: str) -> List[ReportReview]:
+        """Every review of the report, oldest first."""
+        with self.read() as s:
+            return self._report_reviews(s, self.get(s, AssuranceReport, report_id))
 
     def reports(self) -> List[AssuranceReport]:
         with self.read() as s:
@@ -1307,13 +1380,16 @@ class AssuranceMesh(Policies, Rules, Scans):
 
     EXPORT_COLUMNS: ClassVar[Sequence[str]] = (
         "key", "title", "kind", "owner", "version", "design", "implementation", "operating_effectiveness",
-        "tests", "failed_tests", "exception_rate", "open_findings", "frameworks")
+        "tests", "failed_tests", "exception_rate", "open_findings", "frameworks", "as_of", "places", "assessed_on",
+        "period_start", "period_end", "last_test", "failed_since", "on_current_version", "weak_basis",
+        "not_assessed_in", "missing_periods")
 
     def export_rows(self) -> List[Dict[str, Any]]:
         rows = []
         for c in self.controls():
             st = self.status(c.id)
             d = st["dimensions"]
+            works = d["OPERATING_EFFECTIVENESS"]
             rows.append({"key": c.key, "title": c.title, "kind": c.kind, "owner": c.owner, "version": st["version"],
                          "design": d["DESIGN"]["conclusion"], "implementation": d["IMPLEMENTATION"]["conclusion"],
                          "operating_effectiveness": d["OPERATING_EFFECTIVENESS"]["conclusion"],
@@ -1321,7 +1397,18 @@ class AssuranceMesh(Policies, Rules, Scans):
                          "exception_rate": st["tests"]["exception_rate"],
                          "open_findings": sum(st["open_findings"].values()),
                          "frameworks": "; ".join(f"{r['framework']} {r['version']} {r['ref']}"
-                                                 for r in c.framework_refs or [])})
+                                                 for r in c.framework_refs or []),
+                         # what the conclusion that it works rests on, and what speaks against it
+                         "as_of": st["as_of"], "assessed_on": works.get("assessed_on"),
+                         "places": "; ".join(i["scope"] for i in st["implementations"] if i["state"] != "RETIRED"),
+                         "period_start": works.get("period_start"), "period_end": works.get("period_end"),
+                         "last_test": st["tests"]["last"], "failed_since": works.get("failed_tests_since"),
+                         "on_current_version": works.get("on_current_version"),
+                         "weak_basis": "; ".join(works.get("weak_basis") or []),
+                         "not_assessed_in": "; ".join(works.get("not_assessed_in") or []),
+                         "missing_periods": "; ".join(
+                             f"{x['scope']} {x['period']}" + (" (in part)" if x["partly"] else "")
+                             for x in st["missing_periods"])})
         return rows
 
 
@@ -1334,6 +1421,15 @@ def _expiring(rows: Iterable[Any], on: dt.date, within_days: int) -> List[Dict[s
 def reaches(version: ObjectiveVersion, value: float) -> bool:
     """Whether what was measured reaches the target of that version. A comparison of two numbers, no conclusion."""
     return value >= version.target if version.comparison == "AT_LEAST" else value <= version.target
+
+
+def _with_ids(texts: Sequence[str], before: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Each text with an id. One that is as before keeps its id; so does one that was corrected in its place."""
+    left = {x["text"]: x["id"] for x in before}
+    ids = [left.pop(text, None) for text in texts]
+    if len(texts) == len(before):
+        ids = [i or left.pop(before[n]["text"], None) for n, i in enumerate(ids)]
+    return [{"id": i or audit_sql.new_id(), "text": text} for i, text in zip(ids, texts, strict=True)]
 
 
 def _name(name: Optional[str]) -> str:

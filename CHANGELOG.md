@@ -4,6 +4,20 @@
 
 ### Corrected
 
+- A test keeps how its sample was chosen: at random or by judgement, the tolerable share, the confidence, the exceptions
+  expected and the list it was picked from. The form says what the sample shows with those figures. A test with nothing
+  tested cannot have passed. **Over the API too.**
+- A rule about reports does not accept a type 1 report, and names reservations, exceptions, what the report leaves out and a
+  bridge letter. A bridge letter is recorded with the review, and never counts as the auditor's. **A rule's answer can
+  change.**
+- Every review of a report is kept and shown (`GET /reports/{id}/history`). What a report expects of us has an id
+  (`user_entity_refs`), so that a link to it survives a corrected wording.
+- The list of controls has the day it was made, the places, the period, the last test, what a conclusion rests on that is
+  weak, and the missing periods. The status has the missing periods too, and ContractMesh reads them.
+- An approval says when both sides were recorded from the same login.
+- Others who save while a large scan is stored wait instead of getting an error, and the API answers 503 when it takes too
+  long.
+
 - That a control works can no longer be concluded on a test that was not performed, that was of its design or its
   implementation, or that was made in another place. A basis that may not carry the conclusion is shown beside it and under
   *Needs attention*: a failed test, evidence that is not reviewed, not sufficient, expired or not linked to the control, no
@@ -79,6 +93,8 @@
   and the first use of an API token or session from an address in a day (or since `serve` started).
 
 ### Changed
+
+- The desktop program opens on *Needs attention*.
 
 - The desktop program starts in English until another language is chosen, as RiskMesh does; before, it followed the
   computer's language. A language that was chosen is kept.
