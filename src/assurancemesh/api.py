@@ -21,6 +21,7 @@ from coremesh.http.host_check import HostCheckMiddleware
 from fastapi import APIRouter, Body, Depends, FastAPI, Header, Query, Request
 from fastapi.responses import JSONResponse, Response
 from sqlalchemy import inspect as sa_inspect
+from sqlalchemy.exc import OperationalError
 
 from . import models, read_scan, sampling
 from .service import ROLES, AssuranceMesh
@@ -63,6 +64,13 @@ def create_app(am: AssuranceMesh, *, open_without_token: bool = False, allowed_h
     for error, code in ((ValidationError, 422), (NotFoundError, 404), (ConflictError, 409),
                         (AuthenticationError, 401), (PermissionDenied, 403)):
         app.add_exception_handler(error, _answer(code))
+
+    @app.exception_handler(OperationalError)
+    async def busy(_request: Request, exc: OperationalError) -> JSONResponse:
+        if "locked" not in str(exc.orig) and "busy" not in str(exc.orig):
+            raise exc
+        return JSONResponse({"detail": "Another change is being stored. Nothing of this one was: try again."},
+                            status_code=503, headers={"Retry-After": "10"})
 
     async def authorize(request: Request, authorization: Optional[str] = Header(None),
                         x_on_behalf_of: Optional[str] = Header(None),
@@ -444,6 +452,11 @@ def create_app(am: AssuranceMesh, *, open_without_token: bool = False, allowed_h
     def register_report(body: Dict[str, Any] = Body(...)) -> Any:
         b = dict(body)
         return as_dict(am.register_report(_pop(b, "title"), _pop(b, "kind"), _pop(b, "reference"), **b))
+
+    @v1.get("/reports/{report_id}/history")
+    @needs("viewer")
+    def report_history(report_id: str) -> Any:
+        return as_dict(am.report_history(report_id))
 
     @v1.post("/reports/{report_id}/review")
     @needs("editor")

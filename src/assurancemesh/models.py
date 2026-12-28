@@ -58,6 +58,7 @@ DIMENSIONS = ("DESIGN", "IMPLEMENTATION", "OPERATING_EFFECTIVENESS")
 CONCLUSIONS = ("NOT_ASSESSED", "EFFECTIVE", "PARTIALLY_EFFECTIVE", "INEFFECTIVE", "INSUFFICIENT_EVIDENCE",
                "NOT_APPLICABLE")
 TEST_METHODS = ("INQUIRY", "OBSERVATION", "INSPECTION", "REPERFORMANCE", "AUTOMATED")
+SELECTIONS = ("RANDOM", "JUDGEMENT", "ALL")
 TEST_RESULTS = ("PASSED", "PASSED_WITH_EXCEPTIONS", "FAILED", "NOT_PERFORMED")
 SEVERITY = ("LOW", "MEDIUM", "HIGH", "CRITICAL")
 FINDING_SOURCES = ("CONTROL_TEST", "INTERNAL_AUDIT", "EXTERNAL_AUDIT", "ASSURANCE_REPORT", "PENETRATION_TEST",
@@ -375,6 +376,12 @@ class ControlTest(Audited, Base):
     population: Mapped[Optional[int]] = mapped_column(Integer)
     sample_size: Mapped[Optional[int]] = mapped_column(Integer)
     exceptions: Mapped[int] = mapped_column(Integer, default=0)
+    # how the sample was planned: how it was picked, and what it was to show
+    selection: Mapped[Optional[str]] = mapped_column(String(20))
+    tolerable: Mapped[Optional[float]] = mapped_column(Float)               # the largest share wrong that is acceptable
+    confidence: Mapped[Optional[float]] = mapped_column(Float)
+    expected_exceptions: Mapped[Optional[int]] = mapped_column(Integer)
+    population_source: Mapped[Optional[str]] = mapped_column(String(500))   # the list it was picked from
     result: Mapped[str] = mapped_column(String(30))
     description: Mapped[Optional[str]] = mapped_column(Text)
     evidence_ids: Mapped[List[str]] = mapped_column(default=list)
@@ -450,11 +457,27 @@ class AssuranceReport(Audited, Base):
     scope: Mapped[Optional[str]] = mapped_column(Text)
     carve_outs: Mapped[Optional[str]] = mapped_column(Text)                 # subservice organisations left out
     user_entity_controls: Mapped[List[str]] = mapped_column(default=list)   # what the customer must do itself
+    # the same with an id each, [{"id", "text"}]: others link to the id, which stays when the text is corrected
+    user_entity_refs: Mapped[Optional[List[Dict[str, Any]]]] = mapped_column(JSON)
+    bridge_until: Mapped[Optional[dt.date]] = mapped_column(Date)           # the supplier's own letter covers to it
+    bridge_reference: Mapped[Optional[str]] = mapped_column(String(500))    # where the letter is
     exceptions: Mapped[List[Dict[str, Any]]] = mapped_column(default=list)  # [{"control": "...", "text": "..."}]
     control_ids: Mapped[List[str]] = mapped_column(default=list)            # our controls it gives evidence for
     reviewed_by: Mapped[Optional[str]] = mapped_column(String(200))
     reviewed_on: Mapped[Optional[dt.date]] = mapped_column(Date)
     conclusion: Mapped[Optional[str]] = mapped_column(Text)                 # what the review concluded
+
+
+class ReportReview(Audited, Base):
+    """What someone concluded when they read the report, and what was said of it then. Never changed."""
+    __tablename__ = "assurance_report_reviews"
+    __table_args__ = (UniqueConstraint("report_id", "number"),)
+    report_id: Mapped[str] = mapped_column(ForeignKey("assurance_reports.id"))
+    number: Mapped[int] = mapped_column(Integer)
+    conclusion: Mapped[str] = mapped_column(Text)
+    reviewed_by: Mapped[str] = mapped_column(String(200))
+    reviewed_on: Mapped[dt.date] = mapped_column(Date)
+    looked_at: Mapped[Dict[str, Any]] = mapped_column(default=dict)         # controls, exceptions, left out ...
 
 
 class Evidence(Audited, Base):

@@ -195,9 +195,9 @@ def test_a_report_counts_when_it_is_reviewed_and_new_enough(am, control):  # noq
                            period_end=ago(200), opinion="QUALIFIED")
     assert answer(am) == ("NOT_MET", ["NO_REPORT"])
     am.review_report(r.id, "Fine", "Bo")
-    assert answer(am) == ("MET", [])
+    assert answer(am) == ("MET", ["REPORT_QUALIFIED"])
     am.revise_rule("R-1", "Stricter", days=199)
-    assert answer(am) == ("NOT_MET", ["REPORT_OLD"])
+    assert answer(am) == ("NOT_MET", ["REPORT_OLD", "REPORT_QUALIFIED"])
     bad = am.register_report("ISAE", "ISAE_3402", "case 4", report_type="TYPE_2",
                              control_ids=[control.id], period_start=ago(300),
                              period_end=ago(100), opinion="ADVERSE")

@@ -3,7 +3,7 @@
 from typing import Any
 
 from coremesh import sql as audit_sql
-from sqlalchemy import inspect, text
+from sqlalchemy import event, inspect, text
 from sqlalchemy.orm import Session
 
 from . import models
@@ -21,6 +21,7 @@ audit_sql.keep_history(AuditedSession, {
     models.ControlTest: set(),
     models.Assessment: set(),
     models.EvidenceReview: set(),
+    models.ReportReview: set(),
     models.EvidenceCorrection: set(),
     models.ObjectiveVersion: set(),
     models.Measurement: set(),
@@ -34,10 +35,20 @@ audit_sql.keep_history(AuditedSession, {
     models.RuleCheck: set(),
     models.Scan: set(),
 }, never_deleted=(models.ControlVersion, models.ControlTest, models.Assessment, models.EvidenceReview,
+                  models.ReportReview,
                   models.EvidenceCorrection, models.ObjectiveVersion, models.Measurement,
                   models.ObjectiveAssessment, models.TaskDecision, models.PolicyVersion, models.PolicyDecision,
                   models.PolicyException, models.ExceptionDecision, models.RuleVersion, models.RuleCheck,
                   models.Scan))
+
+
+WAIT = 60_000            # milliseconds a change waits for another one that is being stored, such as a large scan
+
+
+def _wait_for_others(connection: Any, _record: Any) -> None:
+    cursor = connection.cursor()
+    cursor.execute(f"PRAGMA busy_timeout={WAIT}")
+    cursor.close()
 
 
 def prepare(engine: Any) -> None:
@@ -58,5 +69,9 @@ def prepare(engine: Any) -> None:
 def open_database(url: str) -> Any:
     """Opens (and creates or brings up to date) the database at `url`, e.g. sqlite:///assurancemesh.db."""
     sessions = audit_sql.open_database(url, models.Base.metadata, AuditedSession)
-    prepare(sessions.kw["bind"])
+    engine = sessions.kw["bind"]
+    if engine.dialect.name == "sqlite":
+        event.listen(engine, "connect", _wait_for_others)
+        engine.dispose()                         # a connection that is open already does not wait
+    prepare(engine)
     return sessions

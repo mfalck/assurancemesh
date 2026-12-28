@@ -35,7 +35,7 @@ from assurancemesh import (  # noqa: E402
 from assurancemesh.gui import dialogs, i18n, pages, widgets  # noqa: E402
 from assurancemesh.gui.app import MainWindow  # noqa: E402
 
-(CONTROLS, OBJECTIVES, POLICIES, EXCEPTIONS, RULES, ATTENTION, FINDINGS, TASKS, SCANS, REPORTS, EVIDENCE,
+(ATTENTION, CONTROLS, OBJECTIVES, POLICIES, EXCEPTIONS, RULES, FINDINGS, TASKS, SCANS, REPORTS, EVIDENCE,
  IMPORT, IMPORT_FINDINGS) = range(13)
 OE = "OPERATING_EFFECTIVENESS"
 
@@ -56,6 +56,8 @@ def window(am, control, said):  # noqa: F811
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
     w = MainWindow(am, "here.db")
     w.app = app
+    assert w.stack.currentIndex() == ATTENTION         # what needs someone comes first
+    w.nav.setCurrentRow(CONTROLS)
     yield w
     w.deleteLater()
 
@@ -157,7 +159,7 @@ def test_what_the_user_wrote_is_not_translated(window, am):  # noqa: F811
     window.language.setCurrentIndex(window.language.findData("da"))
     window.change_language()
     page = window.pages[CONTROLS]
-    assert window.nav.item(0).text() == "Kontroller" and page.table.horizontalHeaderItem(1).text() == "Titel"
+    assert window.nav.item(CONTROLS).text() == "Kontroller" and page.table.horizontalHeaderItem(1).text() == "Titel"
     page.choose(c.id)
     row = page.table.currentRow()
     assert [page.table.item(row, i).text() for i in (0, 1, 2, 6)] == ["Design", "Controls", "Ikke vurderet", "Critical"]
@@ -415,6 +417,7 @@ def test_what_needs_attention_opens_what_it_is_about(window, am, control, said):
     page = window.pages[ATTENTION]
     assert cells(page.kinds, 0) == ["Finding past its deadline", "Report expired", "Report not reviewed",
                                     "Not concluded whether it works"]
+    page.kinds.choose("findings_overdue")
     assert page.summary.text() == "Of 1 controls: Not assessed 1" and cells(page.items, 1) == ["Not restored"]
     for kind, index, item in (("findings_overdue", FINDINGS, f), ("reports_expired", REPORTS, r),
                               ("no_operating_evidence", CONTROLS, control)):

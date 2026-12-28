@@ -219,13 +219,34 @@ def offer_evidence(am: AssuranceMesh, ticks: Ticks, control_id: Optional[str]) -
             ticks.offer(f"{e.title} ({tr(EVIDENCE[am.evidence_state(e)])})", e.id)
 
 
-def sample_text(sample: int, exceptions: int, population: Optional[int]) -> str:
+SELECTION = {"RANDOM": "At random", "JUDGEMENT": "By judgement", "ALL": "All of them"}
+
+
+def percent(share: float) -> str:
+    text = f"{100 * share:.1f}".removesuffix(".0")
+    return text.replace(".", ",") if language() == "da" else text
+
+
+def sample_text(sample: int, exceptions: int, population: Optional[int], selection: Optional[str] = None,
+                confidence: Optional[float] = None) -> str:
     """What a sample shows of them all, if it was picked at random."""
     if population is not None and sample == population:
         return tr("All of them were tested.")
-    most = f"{100 * sampling.what_it_shows(sample, exceptions, population)['at_most']:.1f}"
-    return tr("If they were picked at random: with 95% confidence at most {most}% of them all are wrong.",
-              most=most.replace(".", ",") if language() == "da" else most)
+    if selection == "JUDGEMENT":
+        return tr("They were picked by judgement, so they say nothing certain about the others.")
+    sure = confidence or sampling.CONFIDENCE
+    most = sampling.what_it_shows(sample, exceptions, population, sure)["at_most"]
+    if most > 0.5:
+        return tr("So few were tested that they say little about the others: up to {most}% can be wrong.",
+                  most=percent(most))
+    return tr("If they were picked at random: with {sure}% confidence at most {most}% of them all are wrong.",
+              sure=percent(sure), most=percent(most))
+
+
+def share_of(field: Any, what: str) -> Optional[float]:
+    """A percentage written in a field, as a share."""
+    value = decimal_of(field, what)
+    return None if value is None else value / 100
 
 
 class TestForm(_OfControl):
@@ -246,11 +267,17 @@ class TestForm(_OfControl):
         self.population = self.line(tr("Population"), None, tr("how many there were"))
         self.sample = self.line(tr("Sample"), None, tr("how many were tested"))
         self.exceptions = self.line(tr("Exceptions"), None, tr("how many were not as they should be"))
+        self.selection = self.pick(tr("How they were picked"), SELECTION, everything=tr("Not said"))
+        self.tolerable, self.confidence = self._pair(
+            tr("Tolerable and confidence, %"), None, tr("share that may be wrong, e.g. 5"), None, tr("e.g. 95"))
+        self.expected = self.line(tr("Expected exceptions"), None, tr("when the sample was planned"))
+        self.list = self.line(tr("Picked from"), None, tr("the list or system that shows them all"))
         self.shows = QLabel()
         self.shows.setWordWrap(True)
         self.form.addRow("", self.shows)
-        for field in (self.population, self.sample, self.exceptions):
+        for field in (self.population, self.sample, self.exceptions, self.tolerable, self.confidence, self.expected):
             field.textChanged.connect(self.show_sample)
+        self.selection.currentIndexChanged.connect(self.show_sample)
         self.show_sample()
         self.description = self.words(tr("What was done"), height=60)
         self._offer_evidence(tr("Evidence"))
@@ -260,9 +287,13 @@ class TestForm(_OfControl):
         try:
             population, sample = (number_of(f, "") or None for f in (self.population, self.sample))
             found = number_of(self.exceptions, "") or 0
-            said = sample_text(sample, found, population) if sample else tr(
-                "Test {n} picked at random: without exceptions they show, with 95% confidence, that fewer than 5% of "
-                "them all are wrong.", n=sampling.sample_size(population=population)["sample"])
+            sure = share_of(self.confidence, "") or sampling.CONFIDENCE
+            tolerable = share_of(self.tolerable, "") or sampling.TOLERABLE
+            expected = number_of(self.expected, "") or 0
+            said = sample_text(sample, found, population, self.selection.currentData(), sure) if sample else tr(
+                "Test {n} picked at random: with at most {expected} exceptions they show, with {sure}% confidence, "
+                "that fewer than {tolerable}% of them all are wrong.", expected=expected, sure=percent(sure),
+                tolerable=percent(tolerable), n=sampling.sample_size(tolerable, sure, population, expected)["sample"])
         except (ValueError, OverflowError, DomainError):      # not finished, or not possible: save says why
             said = ""
         self.shows.setText(said)
@@ -277,7 +308,12 @@ class TestForm(_OfControl):
             population=number_of(self.population, tr("Population")),
             exceptions=number_of(self.exceptions, tr("Exceptions")) or 0,
             period_start=day_of(self.start, tr("Covers from")), period_end=day_of(self.end, tr("Covers to")),
-            description=words_of(self.description), evidence_ids=self.evidence.ticked())
+            description=words_of(self.description), evidence_ids=self.evidence.ticked(),
+            selection=self.selection.currentData(),
+            tolerable=share_of(self.tolerable, tr("Tolerable and confidence, %")),
+            confidence=share_of(self.confidence, tr("Tolerable and confidence, %")),
+            expected_exceptions=number_of(self.expected, tr("Expected exceptions")),
+            population_source=words_of(self.list))
 
 
 class AssessmentForm(_OfControl):
@@ -1139,16 +1175,6 @@ class ReportDraftForm(Form):
             if at := d["found"].get(name):
                 field.setToolTip(tr("Read on page {n}", n=at["page"]))
 
-    def _pair(self, name: str, first: Any, hint: str, second: Any, other: str) -> Tuple[QLineEdit, QLineEdit]:
-        """Two fields on one line: the form must fit a small screen."""
-        row, out = QHBoxLayout(), (QLineEdit(first or ""), QLineEdit(second or ""))
-        for field, text in zip(out, (hint, other), strict=True):
-            field.setPlaceholderText(text)
-            field.setAccessibleName(f"{name}: {text}")
-            row.addWidget(field)
-        self.form.addRow(name, row)
-        return out
-
     def reviewed(self) -> Dict[str, Any]:
         """The draft as it is corrected here."""
         ticked = set(self.tested.ticked())
@@ -1190,6 +1216,9 @@ class ReportReviewForm(Form):
                               tr("one on each line"), 60)
         self.exceptions = self.words(tr("Exceptions"), "\n".join(self._line(e) for e in report.exceptions or []),
                                      tr("one on each line"), 60)
+        self.bridge, self.letter = self._pair(
+            tr("Bridge letter"), str(report.bridge_until or ""), tr("covers to, a date"), report.bridge_reference,
+            tr("where the supplier's letter is"))
         self.conclusion = self.words(tr("Conclusion"), report.conclusion, tr("what it shows for you, and what not"), 60)
         self.by = self.line(tr("Reviewed by"), me(am))
 
@@ -1202,7 +1231,8 @@ class ReportReviewForm(Form):
         return self.am.review_report(
             self.report.id, words_of(self.conclusion) or "", words_of(self.by) or "",
             carve_outs=words_of(self.carve_outs), user_entity_controls=lines_of(self.own),
-            control_ids=self.controls.ticked(),
+            control_ids=self.controls.ticked(), bridge_until=day_of(self.bridge, tr("Bridge letter")),
+            bridge_reference=words_of(self.letter),
             exceptions=[known.get(x, {"text": x}) for x in lines_of(self.exceptions)])
 
 
