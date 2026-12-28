@@ -11,13 +11,12 @@ import sqlite3
 from pathlib import Path
 from typing import Any, Callable, Dict
 
-from coremesh import sql as audit_sql
 from coremesh.errors import ConflictError, NotFoundError, ValidationError
 from coremesh.files import make_private
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
-from . import models
+from . import audit_rows, models
 
 
 def database_file(sessions: Any) -> str:
@@ -50,11 +49,11 @@ def check(path: str) -> Dict[str, Any]:
     engine = create_engine(f"sqlite:///{path}")
     try:
         with Session(engine) as s:
-            log = audit_sql.verify(s, models.AUDIT_LOG)
+            log = audit_rows.verify(s)
     finally:
         engine.dispose()
     if not log["ok"]:
-        raise ValidationError(f"The audit log in {path} has been changed: {log['errors'][0]}")
+        raise ValidationError(f"The audit log or the records in {path} have been changed: {log['errors'][0]}")
     if not log["entries"]:
         raise ValidationError(f"The audit log in {path} is empty: nothing was recorded, or the log was removed.")
     return {"file": path, "audit_entries": log["entries"], "head_hash": log["head_hash"]}

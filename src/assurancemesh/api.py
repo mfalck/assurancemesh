@@ -353,6 +353,12 @@ def create_app(am: AssuranceMesh, *, open_without_token: bool = False, allowed_h
     def update_scan_source(source: str, body: Dict[str, Any] = Body(...)) -> Any:
         return as_dict(am.update_scan_source(source, am.caller.reason, **body))
 
+    @v1.post("/scan-sources/{source}/confirm")
+    @needs("editor")
+    def confirm_scan(source: str, body: Dict[str, Any] = Body(...)) -> Any:
+        """Hosts that a complete scan did not have are gone, or an empty scan was right: {"reason": how you know}."""
+        return as_dict(am.confirm_scan(source, _pop(dict(body), "reason")))
+
     @v1.post("/scans", status_code=201)
     @needs("editor")
     def store_scan(body: Dict[str, Any] = Body(...)) -> Any:

@@ -242,13 +242,59 @@ def test_every_control_and_every_scan_of_it_counts(am, control):  # noqa: F811
     other = am.create_control("C-2", "Laptops", "Patched.")
     rule(am, control.id, other.id)
     store(am, control, csv())
+    assert answer(am) == ("UNKNOWN", ["NO_SCAN", "SCAN_EMPTY"])
+    am.confirm_scan(SCANNER, "Everything was patched on Friday")
     assert answer(am) == ("UNKNOWN", ["NO_SCAN"])
     am.store_scan(csv(), "Defender", ago(50), complete=True, control_ids=[other.id])
+    am.confirm_scan("Defender", "New machines")
     assert answer(am) == ("UNKNOWN", ["SCAN_OLD"])
     am.update_scan_source("Defender", "Not used", state="RETIRED")
     assert answer(am) == ("UNKNOWN", ["NO_SCAN"])
     am.update_scan_source(SCANNER, control_ids=[control.id, "C-2"])
     assert answer(am) == ("MET", [])
+
+
+def test_a_host_that_vanished_leaves_the_rule_unknown_until_someone_knows(am, control):  # noqa: F811
+    rule(am, control.id)
+    old = one("srv-1", first=str(ago(90)))
+    store(am, control, csv(old, one("srv-2", first=str(ago(3)))), 2)
+    assert answer(am) == ("NOT_MET", ["VULNERABILITIES_LATE"])
+    renamed = one("10.0.0.7", first=str(ago(1)))
+    said = store(am, control, csv(renamed, one("srv-2", first=str(ago(3)))), 1)
+    assert "GONE" in [n["code"] for n in said["notes"]] and answer(am) == ("UNKNOWN", ["HOSTS_GONE"])
+    store(am, control, csv(renamed, one("srv-2", first=str(ago(3)))))          # the next scan does not make it better
+    assert answer(am) == ("UNKNOWN", ["HOSTS_GONE"])
+    with pytest.raises(ValidationError, match="how you know"):
+        am.confirm_scan(SCANNER, " ")
+    am.confirm_scan(SCANNER, "srv-1 is now 10.0.0.7")
+    assert answer(am) == ("MET", []) and am.scan_sources()[0]["doubts"] is None
+    entry = am.audit_log(entity_type="ScanSource")[-1]
+    assert entry["reason"] == "srv-1 is now 10.0.0.7" and "srv-1" in entry["changes"]["doubts"][0]["hosts"]
+    with pytest.raises(ConflictError):
+        am.confirm_scan(SCANNER, "Again")
+
+
+def test_a_host_that_is_seen_again_and_an_empty_scan(am, control):  # noqa: F811
+    rule(am, control.id)
+    a, b = one("SRV-1", first=str(ago(3))), one("srv-2", first=str(ago(3)))
+    store(am, control, csv(a, b), 3)
+    store(am, control, csv(b), 2, complete=False)
+    assert answer(am) == ("MET", [])                                           # it says nothing about srv-1
+    store(am, control, csv(), 2)
+    assert answer(am) == ("UNKNOWN", ["HOSTS_GONE", "SCAN_EMPTY"])
+    store(am, control, csv(one("srv-1", code="7", risk="None")), 1)            # there, with nothing but information
+    assert answer(am) == ("UNKNOWN", ["HOSTS_GONE"]) and list(am.scan_sources()[0]["doubts"]["hosts"]) == ["srv-2"]
+    store(am, control, csv(b))
+    assert answer(am) == ("MET", [])
+
+
+def test_a_large_drop_on_a_host_is_asked_about_and_complete_is_yes_or_no(am, control):  # noqa: F811
+    store(am, control, csv(*(one(code=str(n)) for n in range(12)), one("srv-2")), 1)
+    said = am.plan_scan(csv(one(code="1"), one("srv-2")), SCANNER, TODAY, complete=True)
+    assert [(n["count"], n["examples"]) for n in said["notes"] if n["code"] == "DROP"] == [(1, "srv-1")]
+    for wrong in ("false", 1, None):
+        with pytest.raises(ValidationError, match="true or false"):
+            am.plan_scan(csv(one()), SCANNER, TODAY, complete=wrong)
 
 
 # -- the API, the command line, size and an earlier database -------------------------------------------------------

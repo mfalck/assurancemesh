@@ -4,8 +4,9 @@ import sqlite3
 
 import pytest
 from coremesh.errors import AuthenticationError, ConflictError, ValidationError
+from sqlalchemy import text
 
-from assurancemesh import cli, db
+from assurancemesh import cli, db, models
 from assurancemesh.service import AssuranceMesh
 
 
@@ -98,9 +99,72 @@ def test_each_implementation_has_its_own_status(am):
     am.assess("C-1", "IMPLEMENTATION", "EFFECTIVE", "In place.", "Lead", implementation_id=b.id)
     am.create_finding("F-1", "A is not backed up", control_id=am.controls()[0].id, implementation_id=a.id)
     st = am.status("C-1")
-    assert st["dimensions"]["IMPLEMENTATION"]["implementation_id"] == b.id
+    now = st["dimensions"]["IMPLEMENTATION"]      # the one that works, assessed last, does not hide the other
+    assert (now["conclusion"], now["implementation_id"], now["not_assessed_in"]) == ("INEFFECTIVE", a.id, [])
+    assert [x["key"] for x in am.overview()["ineffective"]] == ["C-1"]
+    assert am.export_rows()[0]["implementation"] == "INEFFECTIVE"
     assert [(x["scope"], x["dimensions"]["IMPLEMENTATION"]["conclusion"], x["open_findings"])
             for x in st["implementations"]] == [("Platform A", "INEFFECTIVE", 1), ("Platform B", "EFFECTIVE", 0)]
+
+
+def test_a_control_in_several_places_is_as_its_worst_place(am):
+    am.create_control("C-1", "Backup", "Daily.")
+    a, b, c = (am.add_implementation("C-1", x, state="IMPLEMENTED") for x in ("A", "B", "C"))
+
+    def assess(conclusion, place=None, **more):
+        am.assess("C-1", "DESIGN", conclusion, "Looked at.", "Lead", implementation_id=place and place.id, **more)
+
+    def now():
+        x = am.status("C-1")["dimensions"]["DESIGN"]
+        return x["conclusion"], x.get("not_assessed_in")
+    assert now() == ("NOT_ASSESSED", None)
+    assess("INEFFECTIVE", a, review_by="2020-01-01")
+    assess("EFFECTIVE", b)
+    assert now() == ("INEFFECTIVE", ["C"])
+    am.record_test("C-1", "INSPECTION", "FAILED", "Lead", dimension="DESIGN", implementation_id=b.id)
+    assert am.status("C-1")["dimensions"]["DESIGN"]["failed_tests_since"] == 1
+    assess("EFFECTIVE", a)
+    assert now() == ("EFFECTIVE", ["C"]) and not am.status("C-1")["dimensions"]["DESIGN"]["overdue_review"]
+    assess("PARTIALLY_EFFECTIVE")                       # one of the whole control replaces them all
+    assert now() == ("PARTIALLY_EFFECTIVE", [])
+    assess("INEFFECTIVE", c)
+    assert now() == ("INEFFECTIVE", [])
+    am.update_implementation(c.id, "Moved", state="RETIRED")
+    assert now() == ("PARTIALLY_EFFECTIVE", [])
+
+
+def change(am, sql):
+    """In the database itself, past the program."""
+    with am.sessions.kw["bind"].begin() as c:
+        c.execute(text(sql))
+
+
+@pytest.mark.parametrize("sql, said", [
+    ("UPDATE controls SET owner = 'Nobody'", "was changed in the database, not in the log: owner"),
+    ("UPDATE control_tests SET result = 'PASSED', exceptions = 0", "exceptions, result"),
+    ("UPDATE control_tests SET performed_on = '2026-01-02'", "performed_on"),
+    ("DELETE FROM findings", "is gone from the database"),
+    ("INSERT", "does not say it was made"),
+])
+def test_a_record_changed_past_the_program_shows(tmp_path, sql, said):
+    am = AssuranceMesh(db.open_database(f"sqlite:///{tmp_path / 'a.db'}"), actor="me")
+    c = am.create_control("C-1", "Backup", "Daily.", owner="Lead", framework_refs=[
+        {"framework": "ISO/IEC 27001", "version": "2022", "ref": "A.8.13"}])
+    am.record_test("C-1", "REPERFORMANCE", "FAILED", "Lead", sample_size=5, exceptions=2, performed_on="2026-01-01")
+    am.create_finding("F-1", "Restores fail", control_id=c.id)
+    am.update_control("C-1", "Moved", owner="Another")
+    am.backup(str(tmp_path / "before.db"))
+    assert am.verify_audit() | {"entries": 0, "head_hash": ""} == {"ok": True, "entries": 0, "head_hash": "",
+                                                                  "errors": []}
+    if sql == "INSERT":
+        columns = [x.name for x in models.Finding.__table__.columns]
+        given = ", ".join({"id": "'other'", "key": "'F-9'"}.get(x, x) for x in columns)
+        sql = f"INSERT INTO findings ({', '.join(columns)}) SELECT {given} FROM findings"
+    change(am, sql)
+    result = am.verify_audit()
+    assert not result["ok"] and len(result["errors"]) == 1 and said in result["errors"][0]
+    with pytest.raises(ValidationError, match="have been changed"):
+        am.backup(str(tmp_path / "after.db"))
 
 
 def test_insufficient_evidence_is_a_conclusion_of_its_own(am):

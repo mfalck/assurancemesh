@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+### Corrected
+
+- A control in several places is as its worst place: one concluded to work at one supplier no longer hides one that does
+  not at another. The status also names the places nobody has assessed (`not_assessed_in`), and ContractMesh reads the
+  same. **A control's conclusion can change without anyone assessing it.**
+- A host that had open vulnerabilities and is not in a complete scan leaves the rules about vulnerabilities unknown until it
+  is seen again or someone confirms that it is gone. So does a scan with nothing in it. *Confirm what is gone…*,
+  `scan confirm` and `POST /scan-sources/{source}/confirm`. A large drop on a host is asked about. It holds for scans
+  imported from now on.
+- `complete` over the API must be true or false: `"false"` as text counted as true, and everything became fixed.
+- The rules about tests and reports: a place in use without a test is said, a place no longer used does not count, and one
+  supplier's report does not hide another's.
+- `verify-audit`, and the check of a backup, also compare the records with the log, so that one changed, added or removed
+  in the database itself shows.
+
 ### Added
 
 - How many items to test in a control: the test form says how many are needed, from the population, and what the sample

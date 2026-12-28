@@ -899,5 +899,19 @@
  "the date {} can be read in two ways: say whether the day or the month is first": "datoen {} kan læses på to måder: Vælg, om dagen eller måneden står først",
  "All of them were tested.": "Alle blev testet.",
  "If they were picked at random: with 95% confidence at most {most}% of them all are wrong.": "Hvis de er udvalgt tilfældigt: Med 95 % sikkerhed er højst {most} % af dem alle forkerte.",
- "Test {n} picked at random: without exceptions they show, with 95% confidence, that fewer than 5% of them all are wrong.": "Test {n} tilfældigt udvalgte: Uden afvigelser viser de med 95 % sikkerhed, at under 5 % af dem alle er forkerte."
+ "Test {n} picked at random: without exceptions they show, with 95% confidence, that fewer than 5% of them all are wrong.": "Test {n} tilfældigt udvalgte: Uden afvigelser viser de med 95 % sikkerhed, at under 5 % af dem alle er forkerte.",
+ "{count} hosts have far fewer vulnerabilities than in the last scan. Could the scanner still log in? {examples}": "{count} maskiner har langt færre sårbarheder end i sidste scanning. Kunne scanneren stadig logge ind? {examples}",
+ "{what}: {count} hosts were not in a complete scan ({date}), and nobody has confirmed that they are gone: {example}": "{what}: {count} maskiner var ikke med i en fuld scanning ({date}), og ingen har bekræftet, at de er væk: {example}",
+ "{what}: the complete scan of {date} had nothing in it, and nobody has confirmed that it is right": "{what}: den fulde scanning fra {date} var tom, og ingen har bekræftet, at det er rigtigt",
+ "{what}: no test of whether it works there": "{what}: ingen test af, om den virker der",
+ "Confirm what is gone…": "Bekræft, hvad der er væk…",
+ "Confirm what is gone": "Bekræft, hvad der er væk",
+ "Say how you know, e.g. that the servers were taken down.": "Skriv, hvordan du ved det, fx at serverne er taget ned.",
+ "Nothing in this scan waits for a confirmation.": "Intet i denne scanning venter på en bekræftelse.",
+ "complete must be true or false.": "complete skal være true eller false.",
+ "How you know": "Hvordan du ved det",
+ "e.g. that the servers were taken down": "fx at serverne er taget ned",
+ "Not assessed in: {places}": "Ikke vurderet i: {places}",
+ "Not in a complete scan, {day}: {hosts}. Are they gone, or were they not scanned? No rule about vulnerabilities is met until they are seen again or someone confirms it.": "Ikke med i en fuld scanning, {day}: {hosts}. Er de væk, eller blev de ikke scannet? Ingen regel om sårbarheder er opfyldt, før de ses igen, eller nogen bekræfter det.",
+ "The complete scan of {day} had nothing in it. No rule about vulnerabilities is met until a scan has something in it or someone confirms that it is right.": "Den fulde scanning fra {day} var tom. Ingen regel om sårbarheder er opfyldt, før en scanning har noget i sig, eller nogen bekræfter, at det er rigtigt."
 }

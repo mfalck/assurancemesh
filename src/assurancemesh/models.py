@@ -257,6 +257,9 @@ class ScanSource(Audited, Base):
     control_ids: Mapped[List[str]] = mapped_column(default=list)       # the controls it says something about
     state: Mapped[str] = mapped_column(String(20), default="ACTIVE")
     notes: Mapped[Optional[str]] = mapped_column(Text)
+    # what a complete scan did not have, until it is seen again or someone confirms that it is gone:
+    # {"hosts": {host: the day of the scan that lacked it}, "empty": the day of a scan with nothing in it}
+    doubts: Mapped[Optional[Dict[str, Any]]] = mapped_column(JSON)
 
 
 class Scan(Audited, Base):

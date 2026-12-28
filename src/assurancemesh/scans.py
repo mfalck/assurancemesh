@@ -7,11 +7,15 @@ Vulnerability scans: what is open, for how long, and when someone last looked.
   its name and SHA-256.
 - A vulnerability is followed from scan to scan, by its host and the scanner's number for it. It is fixed when a scan
   says so, or when a complete scan no longer has it. A scan that is not complete only adds.
+- A host that had open vulnerabilities and is not in a complete scan at all may be gone, or may not have been scanned.
+  Its vulnerabilities become fixed, but no rule is met until the host is seen again or someone confirms that it is gone.
+  The same goes for a scan with nothing in it.
 - How long it has been open counts from the first day it was found. When neither the file nor an earlier complete scan
   says that, its age is not known, and a rule does not call it new.
 """
 
 import datetime as dt
+from collections import Counter
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from coremesh.errors import ConflictError, NotFoundError, ValidationError
@@ -23,9 +27,12 @@ from . import models
 from .models import Scan, ScanSource, Vulnerability
 from .read_scan import ScanFile
 
+DROP = 10                                   # so many gone from a host at once, with few left, is worth a question
 MAX_FOLLOWED = 50_000                       # vulnerabilities in one file, without those that are only information
 NOTES = {
     "GONE": "{count} hosts with open vulnerabilities are not in the file, and theirs become fixed. Were they scanned? "
+            "{examples}",
+    "DROP": "{count} hosts have far fewer vulnerabilities than in the last scan. Could the scanner still log in? "
             "{examples}",
     "EMPTY": "The file has no vulnerabilities: everything that is open becomes fixed",
     "NOT_COMPLETE": "The scan is not complete: nothing becomes fixed because it is missing from the file",
@@ -49,6 +56,11 @@ def _text(value: Any) -> str:
 def _note(code: str, **values: Any) -> Dict[str, Any]:
     said = {k: str(v) if isinstance(v, dt.date) else v for k, v in values.items()}
     return {"code": code, **said, "text": NOTES[code].format(**said)}
+
+
+def _lacked(fixed: Sequence[Vulnerability], file: ScanFile) -> List[str]:
+    """The hosts whose vulnerabilities become fixed because the file does not mention the host at all."""
+    return sorted({v.host for v in fixed if v.key not in file.found and v.host.casefold() not in file.hosts})
 
 
 class Scans:
@@ -109,6 +121,9 @@ class Scans:
                 for name, value in (("severity", one.severity), ("title", one.title), ("cve", one.cve or None)):
                     if getattr(was, name) != value:
                         setattr(was, name, value)
+            doubts = self._doubts_after(src.doubts, file, day, complete, todo["fixed"])
+            if doubts != (src.doubts or None):
+                src.doubts = doubts
             for was in todo["fixed"]:
                 was.state, was.fixed_on = "FIXED", day
             self._new(s, Scan(
@@ -118,6 +133,29 @@ class Scans:
                 result={k: said[k] for k in ("new", "reopened", "still_open", "fixed", "informational", "left_out")}))
             return {**said, "source_id": src.id}
 
+    @staticmethod
+    def _doubts_after(before: Optional[Dict[str, Any]], file: ScanFile, day: dt.date, complete: bool,
+                      fixed: Sequence[Vulnerability]) -> Optional[Dict[str, Any]]:
+        hosts = {h: on for h, on in ((before or {}).get("hosts") or {}).items() if h.casefold() not in file.hosts}
+        empty = None if file.hosts else (before or {}).get("empty")
+        if complete:
+            hosts.update({h: str(day) for h in _lacked(fixed, file)})
+            empty = None if file.hosts else empty or str(day)
+        return {"hosts": hosts, "empty": empty} if hosts or empty else None
+
+    def confirm_scan(self, source: str, reason: str) -> ScanSource:
+        """Someone has looked into it: the hosts that a complete scan lacked are gone, or an empty scan was right.
+        The reason is kept in the audit log with what was confirmed."""
+        if not _text(reason):
+            raise ValidationError("Say how you know, e.g. that the servers were taken down.")
+        with self.write(reason) as s:
+            src = self._source(s, source)
+            if not src.doubts:
+                raise ConflictError("Nothing in this scan waits for a confirmation.")
+            src.doubts = None
+            s.flush()
+            return src
+
     def _controls(self, s: Session, ids: Sequence[str]) -> List[str]:
         if not ids:
             raise ValidationError("Say which controls the scan is about.")
@@ -125,6 +163,8 @@ class Scans:
 
     def _plan_scan(self, s: Session, file: ScanFile, source: str, scanned_on: Any, complete: bool,
                    control_ids: Optional[Sequence[str]]) -> Tuple[Dict[str, Any], dt.date, Dict[str, Any]]:
+        if not isinstance(complete, bool):       # "false" as text would count as true, and everything become fixed
+            raise ValidationError("complete must be true or false.")
         day = date_of(scanned_on, "scanned_on")
         if day is None:
             raise ValidationError("Say which day the scan was made.")
@@ -186,10 +226,14 @@ class Scans:
             out.append(_note("NOT_COMPLETE"))
         elif not file.found:
             out.append(_note("EMPTY"))
-        gone = sorted({v.host for v in fixed if v.key not in file.found} - {
-            v.host for v in fixed if v.host.casefold() in file.hosts}) if complete else []
+        gone = _lacked(fixed, file) if complete else []
         if gone:
             out.append(_note("GONE", count=len(gone), examples=", ".join(gone[:5])))
+        less = Counter(v.host for v in fixed if v.key not in file.found and v.host not in gone) if complete else {}
+        left = Counter(f.host.casefold() for f in file.found.values() if not f.fixed)
+        dropped = sorted(h for h, n in less.items() if n >= DROP and n >= 4 * left[h.casefold()])
+        if dropped:
+            out.append(_note("DROP", count=len(dropped), examples=", ".join(dropped[:5])))
         if file.last_found and file.last_found < day:
             out.append(_note("OLDER", date=file.last_found))
         if undated:
@@ -243,6 +287,6 @@ class Scans:
             Vulnerability.source_id == src.id, Vulnerability.state == "OPEN")).all()
         return {"id": src.id, "name": src.name, "state": src.state, "control_ids": src.control_ids, "notes": src.notes,
                 "scans": len(scans), "newest": scans[-1].scanned_on if scans else None,
-                "newest_complete": whole[-1].scanned_on if whole else None,
+                "newest_complete": whole[-1].scanned_on if whole else None, "doubts": src.doubts,
                 "open": {x: sum(1 for severity, _ in rows if severity == x) for x in reversed(models.SEVERITY)},
                 "oldest": min((first for _, first in rows), default=None)}
