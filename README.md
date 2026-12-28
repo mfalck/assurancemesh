@@ -26,7 +26,7 @@ them together: [CoreMesh's guide](https://github.com/mfalck/coremesh/blob/main/d
   and an implemented one not thereby effective. Operating effectiveness can only be concluded on tests
   or evidence, and after the implementation.
 - **A test result is not a conclusion.** A failed test leaves the assessment as it was; the status shows
-  it beside the assessment (`failed_tests_since`), so the reader sees that the conclusion may no longer
+  it beside the assessment (`failed_tests_since`), also when the test was performed before the conclusion but recorded after it, so the reader sees that the conclusion may no longer
   hold.
 - **A report shows nothing for a control it does not cover.** An assurance report is linked to controls
   by the person who reviewed it, with what it covers, the carve-outs, the controls the customer must have

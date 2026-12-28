@@ -14,6 +14,12 @@
 - `complete` over the API must be true or false: `"false"` as text counted as true, and everything became fixed.
 - The rules about tests and reports: a place in use without a test is said, a place no longer used does not count, and one
   supplier's report does not hide another's.
+- What has happened cannot be dated in the future: a test, a measurement, a conclusion, a finding, a report's issue, a
+  review and an accepted risk. The period of a test or measurement ends at the latest the day it was done.
+- A failed test that was performed before the conclusion but recorded after it counts among the tests that failed since,
+  unless it is from before the period the conclusion is about or before all the tests it rests on.
+- A control's status names its open high and critical findings (`severe_findings`), for the control and each place, so
+  that ContractMesh can tell a new one from an old.
 - `verify-audit`, and the check of a backup, also compare the records with the log, so that one changed, added or removed
   in the database itself shows.
 
