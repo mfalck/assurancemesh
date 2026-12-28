@@ -68,7 +68,7 @@ def test_the_limit_is_the_last_day_that_is_allowed(am, control):  # noqa: F811
     am.update_finding(f.id, found_on=ago(15))
     x = am.rule("R-1")["status"]
     assert x["outcome"] == "NOT_MET" and x["reasons"][0]["text"] == "F-1 Old TLS: open for 15 days"
-    am.update_finding(f.id, severity="MEDIUM")
+    am.update_finding(f.id, "Not reachable from outside", severity="MEDIUM")
     assert answer(am)[0] == "MET"
 
 
@@ -135,9 +135,9 @@ def test_every_control_must_have_it(am, control):  # noqa: F811
     rule(am, "PROOF_AGE", days=90, control_ids=[control.id, "C-2", "C-2"])
     tested(am, control)
     assert answer(am) == ("NOT_MET", ["NO_PROOF"])
-    am.update_control("C-2", state="RETIRED")
+    am.update_control("C-2", "Not needed", state="RETIRED")
     assert answer(am) == ("MET", ["RETIRED"]) and am.rule("R-1")["status"]["control_ids"] == [control.id, c.id]
-    am.update_control(control.id, state="RETIRED")
+    am.update_control(control.id, "Not needed", state="RETIRED")
     assert answer(am) == ("UNKNOWN", ["RETIRED", "RETIRED", "NOTHING_ACTIVE"])
 
 

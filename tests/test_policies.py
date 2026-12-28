@@ -143,7 +143,8 @@ def test_a_policy_needs_an_owner_and_links_that_exist(am):  # noqa: F811
 def test_what_was_decided_earlier_is_recorded_with_its_own_day(am, policy):  # noqa: F811
     with pytest.raises(ValidationError, match="in the future"):
         am.decide_policy("POL-1", 1, "APPROVED", "Bo", review_by=YEAR, decided_on=days(1))
-    am.decide_policy("POL-1", 1, "APPROVED", "Bo", review_by=days(-20), decided_on=days(-400))
+    am.decide_policy("POL-1", 1, "APPROVED", "Bo", review_by=days(-20), decided_on=days(-400),
+                     comment="From the minutes")
     st = am.policy_status("POL-1")
     assert st["in_force"] == 1 and st["review_overdue"]
     am.request_exception("POL-1", "EXC-1", "w", "s", "r", days(-10), "Ida", requested_on=days(-100))
@@ -151,7 +152,7 @@ def test_what_was_decided_earlier_is_recorded_with_its_own_day(am, policy):  # n
         am.decide_exception("EXC-1", "APPROVED", "Bo", decided_on=days(-101))
     with pytest.raises(ConflictError, match="last day has passed"):
         am.decide_exception("EXC-1", "APPROVED", "Bo")
-    am.decide_exception("EXC-1", "APPROVED", "Bo", decided_on=days(-99))
+    am.decide_exception("EXC-1", "APPROVED", "Bo", "From the minutes", decided_on=days(-99))
     assert state(am) == "EXPIRED"
     with pytest.raises(ConflictError, match="not in force"):                  # the policy was not there yet
         am.request_exception("POL-1", "EXC-2", "w", "s", "r", days(5), "Ida", requested_on=days(-500))

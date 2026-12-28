@@ -100,6 +100,9 @@ class ControlForm(Form):
         if c is not None:
             self.state = self.pick(tr("State"), CONTROL_STATE, c.state)
         self.notes = self.words(tr("Notes"), c.notes if c else None, height=60)
+        if c is not None:
+            self.reason = self.line(tr("Why it changed"), None,
+                                    tr("needed when how often it runs, or its state, is changed"))
 
     def save(self) -> Any:
         c = self.control
@@ -111,7 +114,7 @@ class ControlForm(Form):
             return self.am.create_control(words_of(self.key) or "", fields.pop("title"),
                                           words_of(self.description) or "", words_of(self.objective), **fields)
         new = changed(c, {**fields, "state": self.state.currentData()})
-        return self.am.update_control(c.id, **new) if new else c
+        return self.am.update_control(c.id, words_of(self.reason), **new) if new else c
 
 
 class DescriptionForm(Form):
@@ -495,7 +498,8 @@ class FindingForm(Form):
         self.found = self.line(tr("Found on"), f.found_on if f else None, tr("empty for today"))
         self.due = self.line(tr("Deadline"), f.due if f else None, tr("a date, e.g. 2026-03-31"))
         if f is not None:
-            self.reason = self.line(tr("Why it changed"), None, tr("needed when the deadline is changed"))
+            self.reason = self.line(tr("Why it changed"), None, tr(
+                "needed when the deadline is changed, or it is made less severe or found later"))
 
     def save(self) -> Any:
         fields = {"title": words_of(self.title) or "", "description": words_of(self.description),
@@ -953,7 +957,8 @@ class PolicyDecisionForm(Form):
         self.on = self.line(tr("Decided on"), None, tr("empty for today"))
         self.start = self.line(tr("In force from"), None, tr("empty for the day it was decided")) if waits else None
         self.review = self.line(tr("Review again by"), None, tr("a date, e.g. 2026-03-31"))
-        self.comment = self.words(tr("Comment"), None, tr("needed when it is sent back"), 60)
+        self.comment = self.words(tr("Comment"), None,
+                                  tr("needed when it is sent back, or was decided over a month ago"), 60)
 
     def save(self) -> Any:
         if self.decision.currentData() is None:
@@ -1022,7 +1027,8 @@ class ExceptionDecisionForm(Form):
         self.decision = self.pick(tr("Decision"), {k: EXCEPTION_DECISION[k] for k in offered}, None, tr("Not decided"))
         self.by = self.line(tr("Decided by"), me(am))
         self.on = self.line(tr("Decided on"), None, tr("empty for today"))
-        self.comment = self.words(tr("Comment"), None, tr("needed when it is rejected or ended"), 60)
+        self.comment = self.words(tr("Comment"), None,
+                                  tr("needed when it is rejected or ended, or was decided over a month ago"), 60)
 
     def save(self) -> Any:
         if self.decision.currentData() is None:

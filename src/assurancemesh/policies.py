@@ -27,12 +27,21 @@ def _today() -> dt.date:
     return dt.date.today()
 
 
+LATE = 31                                      # days
+
+
 def _past(value: Any, name: str) -> dt.date:
     """The day something was decided: today, or the earlier day it was, when it is recorded afterwards."""
     on = date_of(value, name) or _today()
     if on > _today():
         raise ValidationError("It cannot have been decided or asked for in the future.")
     return on
+
+
+def _afterwards(on: dt.date, comment: Any) -> None:
+    """A decision from long ago is recorded with a word on why it was not before."""
+    if (_today() - on).days > LATE and not _text(comment):
+        raise ValidationError(f"It was decided more than {LATE} days ago: say in the comment why it is recorded now.")
 
 
 def _text(value: Any) -> str:
@@ -148,7 +157,7 @@ class Policies:
                       decided_on: Any = None) -> PolicyDecision:
         """APPROVED or SENT_BACK for the newest version, or CONFIRMED: the version in force was reviewed and still
         holds. An approval and a confirmation say when it is to be reviewed next. `decided_on`: when it is recorded
-        afterwards; the audit log has when that was."""
+        afterwards. Then the comment says why, if it is more than a month ago."""
         with self.write() as s:
             p = self._policy(s, policy)
             one_of(decision, models.POLICY_DECISIONS, "The decision")
@@ -186,6 +195,7 @@ class Policies:
                     raise ValidationError("The next review must be after the policy comes into force.")
             if decision == "APPROVED" and self._same_person(who, v.written_by, v.written_account):
                 raise ValidationError("Nobody approves their own work: someone else than the author must.")
+            _afterwards(on, comment)
             return self._new(s, PolicyDecision(
                 version_id=v.id, decision=decision, decided_by=who, decided_on=on, in_force_from=start,
                 review_by=review, comment=_text(comment) or None))
@@ -319,6 +329,7 @@ class Policies:
                 raise ConflictError("The last day has passed: ask for a new exception.")
             if decision == "APPROVED" and self._same_person(who, x.requested_by, x.requested_account):
                 raise ValidationError("Nobody approves their own work: someone else than the one who asked must.")
+            _afterwards(on, comment)
             return self._new(s, ExceptionDecision(
                 exception_id=x.id, decision=decision, decided_by=who, decided_on=on, comment=_text(comment) or None))
 

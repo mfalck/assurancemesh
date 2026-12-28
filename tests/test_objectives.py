@@ -95,7 +95,7 @@ def test_one_control_can_serve_several_and_one_objective_several_controls(am, co
     other = am.create_objective("OBJ-2", "Second", "S", "M", 1, control_ids=[control.key])
     assert [c["key"] for c in am.objective_status(objective.key)["controls"]] == ["CTL-2", control.key]
     assert [o.id for o in am.control(control.key)["objectives"]] == [other.id, objective.id]
-    am.update_control("CTL-2", state="RETIRED")
+    am.update_control("CTL-2", "Not needed", state="RETIRED")
     am.update_objective(objective.key, control_ids=["CTL-2"])
     assert [x["key"] for x in am.overview()["objectives_without_control"]] == ["OBJ-BACKUP"]
     am.update_objective(objective.key, state="RETIRED")

@@ -7,6 +7,7 @@ from itertools import zip_longest
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
+from coremesh import sql as audit_sql
 from coremesh.files import read_at_most
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QKeySequence, QShortcut
@@ -114,6 +115,22 @@ def wording(text: Optional[str]) -> str:
 
 def noted(text: str, colour: str = "#64748b") -> str:
     return f'<p style="color:{colour}; margin:2px 0">{html.escape(text)}</p>'
+
+
+def signed(by: Any, day: Any, row: Any) -> str:
+    """Who said it and when; and when it was recorded, if that was another day."""
+    recorded = audit_sql.aware(row.created_at)
+    there = recorded.astimezone().date() if recorded else day
+    return f"{by}, {day}" + (" · " + tr("recorded {date}", date=there) if there != day else "")
+
+
+WEAK = {"FAILED_TEST": "it rests on a test that failed",
+        "EVIDENCE_INSUFFICIENT": "it rests on evidence that a review found insufficient",
+        "EVIDENCE_NOT_REVIEWED": "it rests on evidence that nobody has reviewed",
+        "EVIDENCE_EXPIRED": "it rests on evidence that had expired",
+        "EVIDENCE_NOT_LINKED": "it rests on evidence that is not linked to the control",
+        "NO_PERIOD": "nothing it rests on says which period it is about",
+        "PERIOD_NOT_COVERED": "what it rests on does not cover the whole period"}
 
 
 def exception_line(x: Dict[str, Any]) -> str:
@@ -311,12 +328,14 @@ class ControlsPage(ListPage):
             out.append(tr("concluded on an earlier description"))
         if d.get("overdue_review"):
             out.append(tr("to be assessed again"))
-        return out
+        return out + [tr(WEAK[w]) for w in d.get("weak_basis") or []]
 
     @staticmethod
     def placed(name: str, value: Any) -> str:
         if name == "state" and value:
-            value = tr(IMPLEMENTATION_STATE[value])
+            value = tr({**IMPLEMENTATION_STATE, **CONTROL_STATE}[value])
+        elif name == "frequency" and value:
+            value = tr(FREQUENCY[value])
         elif isinstance(value, dict):
             value = value.get("label") or value.get("id")
         return str(value or tr("nothing"))
@@ -349,7 +368,7 @@ class ControlsPage(ListPage):
                 out += [wording(a.rationale), listing([
                     (tr("Where"), places.get(a.implementation_id or "")), (tr("It is a"), tr(STATEMENT[a.statement])),
                     (tr("Rests on"), ", ".join(rests)), (tr("Period"), period(a)), (tr("Limitations"), a.limitations),
-                    (tr("Assess again by"), a.review_by)]), noted(f"{a.assessed_by}, {a.assessed_on}")]
+                    (tr("Assess again by"), a.review_by)]), noted(signed(a.assessed_by, a.assessed_on, a))]
         if d["implementations"]:
             out.append(heading(tr("Where it is in place")))
         for i in d["implementations"]:
@@ -365,13 +384,21 @@ class ControlsPage(ListPage):
                                  for name, (old, new) in x["changes"].items()]),
                         wording(x["reason"]), noted(f"{x['by']}, {x['on']}")]
         out += self.proof(d)
+        if d["control_changes"]:
+            out.append(heading(tr("How often it runs, and whether it is in use, was changed")))
+        for x in reversed(d["control_changes"]):
+            out += [listing([(tr("How often") if name == "frequency" else tr("State"),
+                              f"{self.placed(name, old)} → {self.placed(name, new)}")
+                             for name, (old, new) in x["changes"].items()]),
+                    wording(x["reason"]) or noted(tr("No reason was given."), WARN), noted(f"{x['by']}, {x['on']}")]
         if d["tests"]:
             out.append(heading(tr("Tests")))
         for t in sorted(d["tests"], key=lambda t: (t.performed_on, t.created_at), reverse=True):
             counted = (tr("{exceptions} exceptions in {n} tested", exceptions=t.exceptions, n=t.sample_size)
                        if t.sample_size else "")
             of = "" if t.dimension == "OPERATING_EFFECTIVENESS" else tr(DIMENSION[t.dimension])
-            said = (tests[t.id], of, places.get(t.implementation_id or "", ""), counted, t.performed_by)
+            said = (tests[t.id], of, places.get(t.implementation_id or "", ""), counted,
+                    signed(t.performed_by, t.performed_on, t))
             out += [noted(" · ".join(x for x in said if x), "#b91c1c" if t.result == "FAILED" else "#111827"),
                     wording(t.description)]
             if t.sample_size and t.dimension == "OPERATING_EFFECTIVENESS":
@@ -410,6 +437,13 @@ class ControlsPage(ListPage):
             elif d["missing_periods"]:
                 out.append(noted(tr("Look into it: the control may have run without the proof being registered. "
                                     "Evidence and tests count for the period they state.")))
+            changed = [x["on"] for x in d["control_changes"] if "frequency" in x["changes"]]
+            if changed:
+                out.append(noted(tr("All periods are counted by how often it runs now. That was changed {date}.",
+                                    date=changed[-1]), WARN))
+            unread = sum(1 for e in d["evidence"] if e.state == "REGISTERED" and e.period_end)
+            if unread:
+                out.append(noted(tr("Nobody has reviewed {n} of the evidence that counts here.", n=unread), WARN))
             if len(places) > 1:
                 out.append(noted(tr("Evidence counts for every place, as it does not say which one it is about.")))
         out += [noted(tr("Evidence expires soon: {title}, {date}", title=e["title"], date=e["expires"]), WARN)
@@ -616,7 +650,7 @@ class PoliciesPage(ListPage):
                                                    (tr("Written by"), of.written_by),
                                                    (tr("Changed because"), of.change_reason)])]
             for a in v["decisions"]:
-                out += [noted(f"{tr(POLICY_DECISION[a.decision])}: {a.decided_by}, {a.decided_on}", "#111827"),
+                out += [noted(f"{tr(POLICY_DECISION[a.decision])}: {signed(a.decided_by, a.decided_on, a)}", "#111827"),
                         wording(a.comment), listing([(tr("In force from"), a.in_force_from),
                                                      (tr("Review again by"), a.review_by)])]
         for name, ids, names in ((tr("Control objectives"), p.objective_ids, objectives),
@@ -705,12 +739,12 @@ class ExceptionsPage(ListPage):
                              WARN))
         if row["state"] in COUNTS and not row["on_current_version"]:
             out.append(noted(tr("It was asked for under an earlier version of the policy."), WARN))
-        out += [heading(tr("Why it is needed")), wording(x.reason), noted(f"{x.requested_by}, {x.requested_on}"),
+        out += [heading(tr("Why it is needed")), wording(x.reason), noted(signed(x.requested_by, x.requested_on, x)),
                 heading(tr("What can go wrong")), wording(x.risk) or noted(tr("Not said"), WARN),
                 heading(tr("What is done instead")), wording(x.measures) or noted(tr("Nothing"), WARN)]
         for d in row["decisions"]:
             out += [heading(tr(EXCEPTION_DECISION[d.decision])), wording(d.comment),
-                    noted(f"{d.decided_by}, {d.decided_on}")]
+                    noted(signed(d.decided_by, d.decided_on, d))]
         return "".join(out)
 
     def show_chosen(self) -> None:
@@ -789,6 +823,14 @@ class FindingsPage(ListPage):
             t = x["task"]
             out += [wording(f"{t.number}. {t.what}"), noted(" · ".join(
                 str(v) for v in (tr(TASK_STATE[t.state]), t.owner, t.due) if v), WARN if x["overdue"] else "#64748b")]
+        changes = self.am.finding_changes(f.id)
+        if changes:
+            out.append(heading(tr("Severity, or when it was found, was changed")))
+        for m in reversed(changes):
+            out += [listing([(tr("Severity") if name == "severity" else tr("Found on"),
+                              " → ".join(tr(SEVERITY[v]) if name == "severity" else str(v) for v in (old, new)))
+                             for name, (old, new) in m["changes"].items()]),
+                    wording(m["reason"]) or noted(tr("No reason was given."), WARN), noted(f"{m['by']}, {m['on']}")]
         moved = self.am.deadline_changes(f.id)
         if moved:
             out.append(heading(tr("Deadline changed")))
@@ -1069,6 +1111,7 @@ class EvidencePage(ListPage):
 ATTENTION: Tuple[Tuple[str, str, str, str, bool], ...] = (
     ("ineffective", "Control that does not work", "control", "", True),
     ("failed_tests_since_assessment", "Test failed after the conclusion", "control", "", True),
+    ("weak_basis", "Conclusion on a weak basis", "control", "", False),
     ("objectives_not_met", "Control objective not met", "objective", "", True),
     ("objectives_missed_since", "Measured off the target since the conclusion", "objective", "", True),
     ("objectives_overdue", "Control objective to be assessed again", "objective", "", True),

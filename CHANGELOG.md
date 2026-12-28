@@ -4,6 +4,19 @@
 
 ### Corrected
 
+- That a control works can no longer be concluded on a test that was not performed, that was of its design or its
+  implementation, or that was made in another place. A basis that may not carry the conclusion is shown beside it and under
+  *Needs attention*: a failed test, evidence that is not reviewed, not sufficient, expired or not linked to the control, no
+  period, or a period that is not covered (`weak_basis`). The conclusion itself stays.
+- How often a control runs, once said, and whether it is in use are only changed with a reason, and the control shows the
+  changes: they decide which periods lack proof. **Over the API it needs `X-Change-Reason`.** The control also says when
+  evidence that counts for a period has not been reviewed.
+- A finding is only made less severe, or found later, with a reason (over the API `X-Change-Reason`), and shows the changes.
+  Evidence that a review found not sufficient does not close it.
+- Tests, conclusions and decisions with an earlier day show the day they were recorded. A decision on a policy or an
+  exception from more than a month ago needs a comment. `audit-log` shows who recorded what, when and why.
+- The rules about proof, tests and reports: proof from one place does not hide that another has none, a place that only an
+  old test is about is said, and so is a supplier without a report when others have one. **A rule's answer can change.**
 - A control in several places is as its worst place: one concluded to work at one supplier no longer hides one that does
   not at another. The status also names the places nobody has assessed (`not_assessed_in`), and ContractMesh reads the
   same. **A control's conclusion can change without anyone assessing it.**

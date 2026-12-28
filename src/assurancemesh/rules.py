@@ -144,9 +144,11 @@ class Recorded:
         return max([*self._documents(control_id),
                     *(t.performed_on for t in self.tests if t.control_id == control_id)], default=None)
 
-    def proof(self, control_id: str) -> Optional[dt.date]:
-        """The last day something shows that the control ran."""
-        ran = (t for t in self.tests if t.control_id == control_id and t.dimension == "OPERATING_EFFECTIVENESS")
+    def proof(self, control_id: str, place: Optional[str] = None) -> Optional[dt.date]:
+        """The last day something shows that the control ran, at that place. Evidence, and a test that names no place,
+        is about them all."""
+        ran = (t for t in self.tests if t.control_id == control_id and t.dimension == "OPERATING_EFFECTIVENESS"
+               and (place is None or t.implementation_id in (None, place)))
         return max([*self._documents(control_id), *(min(t.period_end or t.performed_on, t.performed_on) for t in ran)],
                    default=None)
 
@@ -222,10 +224,19 @@ class Recorded:
         return [_because("LOOKED_LONG_AGO", name, date=day)] if self.age(day) > (v.fresh_days or 0) else []
 
     def _proof(self, control_id: str, name: str, days: int) -> List[Dict[str, Any]]:
-        day = self.proof(control_id)
-        if day is None:
-            return [_because("NO_PROOF", name)]
-        return [_because("PROOF_OLD", name, date=day)] if self.age(day) > days else []
+        """In each place the control is in: proof from one does not hide that another has none."""
+        places = {i.id: i.scope for i in self.places if i.control_id == control_id and i.state == "IMPLEMENTED"}
+        found = {p: self.proof(control_id, p) for p in places or [None]}
+        if len(set(found.values())) == 1:                    # the same everywhere is said once
+            found = {None: next(iter(found.values()))}
+        out = []
+        for place, day in sorted(found.items(), key=lambda x: places.get(x[0] or "", "")):
+            what = f"{name}, {places[place]}" if place else name
+            if day is None:
+                out.append(_because("NO_PROOF", what))
+            elif self.age(day) > days:
+                out.append(_because("PROOF_OLD", what, date=day))
+        return out
 
     def _tests(self, control_id: str, name: str, days: int) -> List[Dict[str, Any]]:
         """The newest test in each place the control is in: one that passed somewhere does not hide one that failed
@@ -244,7 +255,9 @@ class Recorded:
         for place in sorted(in_use - tested if not everywhere else (), key=lambda p: names[p]):
             out.append(_because("NO_TEST_THERE", f"{name}, {names[place]}"))
         whole = name
-        for place in sorted(tested, key=lambda p: names.get(p, "")) or [""]:
+        # a place that only a test of them all is about has that test's age, also when another place has a newer one
+        about = tested | in_use if everywhere and tested else tested
+        for place in sorted(about, key=lambda p: names.get(p, "")) or [""]:
             name = f"{whole}, {names[place]}" if len(names) > 1 and place in names else whole
             here = [t for t in mine if t.implementation_id in (None, place or None)]
             newest = max(t.performed_on for t in here)
@@ -266,6 +279,12 @@ class Recorded:
         for r in mine:
             about = r.subject or {}
             by_whom.setdefault(str(about.get("id") or about.get("label") or ""), []).append(r)
+        # a supplier the control is in place at, that none of the reports is about; one without a subject is for all
+        for i in sorted(self.places, key=lambda i: i.scope) if "" not in by_whom else ():
+            who = i.supplier or {}
+            if i.control_id == control_id and i.state == "IMPLEMENTED" and who \
+                    and not {str(who.get("id")), str(who.get("label"))} & set(by_whom):
+                out.append(_because("NO_REPORT", f"{name}, {who.get('label') or i.scope}"))
         for reports in by_whom.values():
             newest = max(r.period_end for r in reports if r.period_end)
             label = (reports[0].subject or {}).get("label") if len(by_whom) > 1 else None
