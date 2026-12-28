@@ -238,9 +238,9 @@ A rule is something that must hold all the time, and that the program can work o
 | Rule | Met when | Unknown when |
 |---|---|---|
 | Findings not open for too long | no finding of that severity or worse on the controls is older than the limit | nothing shows that anyone looked lately, or a finding that is too old names no control |
-| Vulnerabilities not open for too long | no vulnerability of that severity or worse in the [scans](#vulnerability-scans) about the controls is older than the limit | a control has no scan, a scan is not complete or is too old, or nothing says how old a vulnerability is |
+| Vulnerabilities not open for too long | no vulnerability of that severity or worse in the [scans](#vulnerability-scans) about the controls is older than the limit | a control has no scan, a scan is not complete or is too old, a host has vanished from it, or nothing says how old a vulnerability is |
 | New enough proof that it ran | each control has evidence, or a test of whether it works, for a time within the limit | |
-| New enough test that did not fail | the newest test of each control, in each place it is in, did not fail and is within the limit | there is no test, or it is too old |
+| New enough test that did not fail | the newest test of each control, in each place it is in, did not fail and is within the limit | there is no test, also in one of the places, or it is too old |
 | New enough assurance report | each control is covered by a report that was reviewed, whose period ended within the limit, and whose opinion is not adverse or disclaimed | |
 | The measurement reaches the target | the newest measurement of a control objective reaches its target and is within the limit | there is none, it is too old, or it was made against an earlier target |
 
@@ -282,7 +282,9 @@ py -m assurancemesh.cli scan import D:\scan.csv --source "Nessus, operation" --d
 - **Source:** the same name each time. It says which scan this is, so that it is compared with the one before. Two scans that
   cover different things are two sources.
 - **`--complete`:** the scan covered everything this source covers, so what it no longer has is fixed. Do not use it for an
-  export that was filtered. You are told when a host with open vulnerabilities is not in the file: it may have been off.
+  export that was filtered. A host with open vulnerabilities that is not in the file at all may have been off, or have a new
+  name: the rules are unknown until it is seen again or you confirm that it is gone, on the page or with
+  `scan confirm "Nessus, operation" --reason "..."`. The same goes for a file with nothing in it.
 - **How long it has been open** counts from *first found* in the file, or else from the first scan that has it. What was there
   already in the first scan, without a date, has an unknown age, and the rule says so. One that comes back counts from the
   first time.
@@ -322,7 +324,7 @@ Over the API: `GET /api/v1/tasks` (`finding`, `owner`, `within_days`), `POST /ap
 
 | Route | Gives |
 |---|---|
-| `GET /api/v1/controls/{id}/status` | the latest conclusion per dimension, with who and when, whether it was on the current description, failed tests since, the tests performed with their exceptions, and open findings by severity |
+| `GET /api/v1/controls/{id}/status` | the conclusion per dimension, the worst of the latest in each place, with who and when, whether it was on the current description, failed tests since, the tests performed with their exceptions, and open findings by severity |
 | `GET /api/v1/controls/status` | the same for every control, or with `?changed_since=` for those changed since then. ContractMesh reads this |
 | `GET /api/v1/controls`, `/controls/{id}`, `/findings`, `/reports` | the controls with their versions, implementations and tests, the findings and the assurance reports. RiskMesh reads these (`riskmesh sync`) |
 | `GET /api/v1/controls/{id}` | also `missing_periods`, the periods without proof that the control ran, and `evidence_expiring`, its evidence that expires within `?within_days=` (30) |
@@ -362,7 +364,7 @@ want others.
 
 ## Security
 
-As ContractMesh: a hash-chained audit log of every change and every refused request (`verify-audit`),
+As ContractMesh: a hash-chained audit log of every change and every refused request (`verify-audit`, which also compares the records with it),
 API tokens and single sign-on sessions kept as hashes and with an expiry, roles on every route (deny by default), CoreMesh's HTTP
 guards and correlation ids, and CSV exports that a spreadsheet does not run as formulas. See
 [SECURITY.md](SECURITY.md). ContractMesh's

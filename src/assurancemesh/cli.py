@@ -127,6 +127,9 @@ def build_parser() -> argparse.ArgumentParser:
     si.add_argument("--date-order", choices=read_scan.DATE_ORDERS, help="how 03/04/2026 in the file is read")
     si.add_argument("--apply", action="store_true", help="write (without: only say what would happen)")
     scan.add_parser("list", help="the scan sources with what is open")
+    sc = scan.add_parser("confirm", help="hosts that a complete scan did not have are gone, or an empty scan was right")
+    sc.add_argument("source")
+    sc.add_argument("--reason", required=True, help="how you know, e.g. that the servers were taken down")
     ss = scan.add_parser("status", help="a source, its scans and its worst open vulnerabilities")
     ss.add_argument("source")
     ss.add_argument("--worst", type=int, default=20)
@@ -187,11 +190,16 @@ def _scan(am: AssuranceMesh, args: argparse.Namespace) -> int:
     if args.scan_command == "status":
         _print(as_dict(am.scan_source(args.source, args.worst)))
         return 0
+    if args.scan_command == "confirm":
+        am.confirm_scan(args.source, args.reason)
+        print("Confirmed.")
+        return 0
     if args.scan_command == "list":
         for x in am.scan_sources():
             count = ", ".join(f"{n} {severity.lower()}" for severity, n in x["open"].items() if n)
             print(f"{x['newest'] or ''!s:<11} {x['name']}: {count or 'nothing'} open"
-                  f"{' (retired)' if x['state'] != 'ACTIVE' else ''}")
+                  f"{' (retired)' if x['state'] != 'ACTIVE' else ''}"
+                  f"{' (waits for a confirmation)' if x['doubts'] else ''}")
         return 0
     file = read_scan.read(read_at_most(args.file, read_scan.MAX_BYTES), args.file, args.date_order)
     do = am.store_scan if args.apply else am.plan_scan
@@ -434,7 +442,8 @@ def _run(args: argparse.Namespace) -> int:
         return 0
     if args.command == "verify-audit":
         result = am.verify_audit()
-        print("The audit log is intact." if result["ok"] else "The audit log has been changed:")
+        print("The audit log is intact, and the records are as it says." if result["ok"]
+              else "The audit log or the records have been changed:")
         for error in result.get("errors", []):
             print(f"  {error}")
         return 0 if result["ok"] else 2

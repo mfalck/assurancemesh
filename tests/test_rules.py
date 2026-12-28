@@ -166,6 +166,28 @@ def test_a_test_that_passed_in_one_place_does_not_hide_one_that_failed_in_anothe
     assert answer(am) == ("MET", [])
 
 
+def test_a_place_in_use_without_a_test_is_said_and_one_no_longer_used_does_not_count(am, control):  # noqa: F811
+    rule(am, "TEST_AGE", days=90)
+    a, b = (am.add_implementation(control.id, x, state="IMPLEMENTED") for x in ("Us", "Fjordby"))
+    tested(am, control, implementation_id=a.id)
+    assert answer(am) == ("UNKNOWN", ["NO_TEST_THERE"])
+    tested(am, control, result="FAILED", implementation_id=b.id)
+    assert answer(am) == ("NOT_MET", ["TEST_FAILED"])
+    am.update_implementation(b.id, "The agreement ended", state="RETIRED")
+    assert answer(am) == ("MET", [])
+
+
+def test_one_suppliers_report_does_not_hide_anothers(am, control):  # noqa: F811
+    rule(am, "REPORT_AGE", days=365)
+    for name, opinion, ended in (("Fjordby", "ADVERSE", ago(100)), ("Klippe", "UNQUALIFIED", ago(10))):
+        r = am.register_report(f"ISAE {name}", "ISAE_3402", f"dms://{name}", control_ids=[control.id], opinion=opinion,
+                               report_type="TYPE_2", period_start=ago(400),
+                               period_end=ended, subject={"app": "contractmesh", "type": "supplier", "id": name,
+                                                          "label": name})
+        am.review_report(r.id, "Read", "Lead")
+    assert answer(am) == ("NOT_MET", ["REPORT_ADVERSE"])
+
+
 def test_a_report_counts_when_it_is_reviewed_and_new_enough(am, control):  # noqa: F811
     rule(am, "REPORT_AGE", days=365)
     r = am.register_report("SOC 2", "SOC_2", "case 3", report_type="TYPE_2",

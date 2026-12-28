@@ -21,8 +21,8 @@ from coremesh.values import date_of, one_of, ref
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
+from . import audit_rows, db, models, periods
 from . import backup as backups
-from . import db, models, periods
 from .models import (
     Assessment,
     AssuranceReport,
@@ -54,6 +54,9 @@ VOCABULARY = {"kind": None, "frequency": models.FREQUENCIES, "severity": models.
               "source": None, "report_type": models.REPORT_TYPES, "opinion": models.OPINIONS}
 
 
+# the conclusion that counts for a control with several places
+WORST_FIRST = ("INEFFECTIVE", "INSUFFICIENT_EVIDENCE", "PARTIALLY_EFFECTIVE", "NOT_ASSESSED", "EFFECTIVE",
+               "NOT_APPLICABLE")
 TASK_TO_DO = ("OPEN", "IN_PROGRESS")
 TASK_FINISHED = ("APPROVED", "CANCELLED")
 
@@ -372,8 +375,10 @@ class AssuranceMesh(Policies, Rules, Scans):
     # -- status: what ContractMesh and RiskMesh read ---------------------------------------------------------
 
     def status(self, control: str, on: Optional[dt.date] = None) -> Dict[str, Any]:
-        """The latest conclusion in each dimension, and what happened since: tests and open findings. A
-        conclusion on one implementation names it; `implementations` has each one's own."""
+        """The conclusion in each dimension, and what happened since: tests and open findings. Each place the control is
+        in has its latest conclusion, and the worst of them is the control's: one that works at one supplier does not
+        hide one that does not at another. A conclusion on one implementation names it, `not_assessed_in` names the
+        places without one, and `implementations` has each one's own."""
         on = on or today()
         with self.read() as s:
             c = self._control(s, control)
@@ -383,7 +388,7 @@ class AssuranceMesh(Policies, Rules, Scans):
             implementations = list(s.scalars(select(Implementation).where(Implementation.control_id == c.id)
                                              .order_by(Implementation.scope)))
 
-            def dimensions(implementation_id: Optional[str] = None) -> Dict[str, Dict[str, Any]]:
+            def dimensions(implementation_id: str) -> Dict[str, Dict[str, Any]]:
                 dims: Dict[str, Dict[str, Any]] = {}
                 for d in models.DIMENSIONS:
                     a = self._latest(s, c.id, d, implementation_id)
@@ -391,7 +396,7 @@ class AssuranceMesh(Policies, Rules, Scans):
                         dims[d] = {"conclusion": "NOT_ASSESSED"}
                         continue
                     later = [t for t in tests if t.dimension == d and self._after(t, a)
-                             and (implementation_id is None or t.implementation_id in (None, implementation_id))]
+                             and t.implementation_id in (None, implementation_id)]
                     dims[d] = {"conclusion": a.conclusion, "assessment_id": a.id, "assessed_on": a.assessed_on,
                                "assessed_by": a.assessed_by, "statement": a.statement,
                                "implementation_id": a.implementation_id,
@@ -399,14 +404,44 @@ class AssuranceMesh(Policies, Rules, Scans):
                                "overdue_review": bool(a.review_by and a.review_by < on),
                                "failed_tests_since": sum(1 for t in later if t.result == "FAILED")}
                 return dims
-            dims = dimensions()
+            used = [i for i in implementations if i.state != "RETIRED"]
+
+            def overall(d: str) -> Dict[str, Any]:
+                ids = {i.id for i in used}
+                made = [a for a in assessments if a.dimension == d
+                        and (a.implementation_id is None or a.implementation_id in ids)]
+                whole = next((a for a in made if a.implementation_id is None), None)        # newest first
+                own = {i: next((a for a in made if a.implementation_id in (None, i)), None) for i in ids
+                       if any(a.implementation_id == i for a in made)}
+                if whole is not None and (ids - set(own) or not ids):
+                    own[""] = whole                             # it speaks for the places that have none of their own
+                standing = {a.id: a for a in own.values() if a is not None}
+                if not standing:
+                    return {"conclusion": "NOT_ASSESSED"}
+                worst = min(standing.values(), key=lambda a: (WORST_FIRST.index(a.conclusion), a.id))
+                failed = 0
+                for t in (t for t in tests if t.dimension == d and t.result == "FAILED"
+                          and (t.implementation_id is None or t.implementation_id in ids)):
+                    about = [own[t.implementation_id]] if t.implementation_id in own else (
+                        [whole] if t.implementation_id and whole else list(standing.values()))
+                    failed += any(a is not None and self._after(t, a) for a in about)
+                return {"conclusion": worst.conclusion, "assessment_id": worst.id, "assessed_on": worst.assessed_on,
+                        "assessed_by": worst.assessed_by, "statement": worst.statement,
+                        "implementation_id": worst.implementation_id,
+                        "on_current_version": all(a.control_version_id == version.id for a in standing.values()),
+                        "overdue_review": any(a.review_by and a.review_by < on for a in standing.values()),
+                        "failed_tests_since": failed,
+                        "not_assessed_in": [] if whole else [i.scope for i in used if i.id not in own]}
+            assessments = list(s.scalars(select(Assessment).where(Assessment.control_id == c.id)
+                                         .order_by(Assessment.created_at.desc(), Assessment.id.desc())))
+            dims = {d: overall(d) for d in models.DIMENSIONS}
             performed = [t for t in tests if t.result != "NOT_PERFORMED"]
             items = sum(t.sample_size or 0 for t in performed)
             exceptions = sum(t.exceptions or 0 for t in performed if t.sample_size)
             open_findings = [f for f in findings if f.state not in ("CLOSED", "VERIFIED")]
             changed = max([c.updated_at, version.created_at, *[t.created_at for t in tests],
                            *[f.updated_at for f in findings], *[i.updated_at for i in implementations],
-                           *[a.created_at for a in s.scalars(select(Assessment).where(Assessment.control_id == c.id))]],
+                           *[a.created_at for a in assessments]],
                           key=lambda x: audit_sql.aware(x) or audit_sql.now())
             return {
                 "control": {"app": "assurancemesh", "type": "control", "id": c.id, "label": f"{c.key} {c.title}"},
@@ -1177,7 +1212,7 @@ class AssuranceMesh(Policies, Rules, Scans):
 
     def verify_audit(self) -> Dict[str, Any]:
         with self.read() as s:
-            return audit_sql.verify(s, models.AUDIT_LOG)
+            return audit_rows.verify(s)
 
     def record_event(self, action: str, entity_type: str, entity_id: Optional[str], details: Dict[str, Any]) -> None:
         with self.sessions() as s, s.begin():

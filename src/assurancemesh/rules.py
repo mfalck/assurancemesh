@@ -26,6 +26,7 @@ from .models import (
     ControlTest,
     Evidence,
     Finding,
+    Implementation,
     Rule,
     RuleCheck,
     RuleVersion,
@@ -62,8 +63,12 @@ MISSING = {
     "NO_CONTROL_NAMED": "{what}: open for {days} days and names no control, so it may belong here",
     "NO_SCAN": "{what}: no scan is about it",
     "NO_COMPLETE_SCAN": "{what}: no complete scan, so it may have missed some",
+    "HOSTS_GONE": "{what}: {count} hosts were not in a complete scan ({date}), and nobody has confirmed that they are "
+                  "gone: {example}",
+    "SCAN_EMPTY": "{what}: the complete scan of {date} had nothing in it, and nobody has confirmed that it is right",
     "SCAN_OLD": "{what}: the newest complete scan is from {date}",
     "AGE_UNKNOWN": "{what}: {count} open, where nothing says when they were first found",
+    "NO_TEST_THERE": "{what}: no test of whether it works there",
     "NO_TEST": "{what}: no test of whether it works",
     "TEST_OLD": "{what}: the newest test is from {date}",
     "NO_MEASUREMENT": "{what}: no measurement",
@@ -110,6 +115,7 @@ class Recorded:
         self.on = on
         self.controls = {c.id: c for c in s.scalars(select(Control))}
         self.tests = [t for t in s.scalars(select(ControlTest)) if t.result != "NOT_PERFORMED" and t.performed_on <= on]
+        self.places = list(s.scalars(select(Implementation)))
         self.evidence = [e for e in s.scalars(select(Evidence)) if e.state != "INSUFFICIENT"]
         self.reports = [r for r in s.scalars(select(AssuranceReport))
                         if r.reviewed_by and r.period_end and r.period_end <= on]
@@ -195,6 +201,13 @@ class Recorded:
             unsure = sum(1 for x in mine if not x.dated and self.age(x.first_found) <= v.days)
             if unsure:
                 out.append(_because("AGE_UNKNOWN", source.name, count=unsure))
+            doubts = source.doubts or {}
+            if doubts.get("hosts"):
+                hosts = doubts["hosts"]
+                out.append(_because("HOSTS_GONE", source.name, count=len(hosts), date=min(hosts.values()),
+                                    example=", ".join(sorted(hosts)[:5])))
+            if doubts.get("empty"):
+                out.append(_because("SCAN_EMPTY", source.name, date=doubts["empty"]))
             day = self.whole_scans.get(source.id)
             if day is None:
                 out.append(_because("NO_COMPLETE_SCAN", source.name))
@@ -216,12 +229,23 @@ class Recorded:
 
     def _tests(self, control_id: str, name: str, days: int) -> List[Dict[str, Any]]:
         """The newest test in each place the control is in: one that passed somewhere does not hide one that failed
-        elsewhere. A test that names no place is about all of them."""
-        mine = [t for t in self.tests if t.control_id == control_id and t.dimension == "OPERATING_EFFECTIVENESS"]
+        elsewhere, or a place without a test. A test that names no place is about all of them, and a place where the
+        control is no longer used does not count."""
+        retired = {i.id for i in self.places if i.state == "RETIRED"}
+        names = {i.id: i.scope for i in self.places if i.control_id == control_id and i.id not in retired}
+        mine = [t for t in self.tests if t.control_id == control_id and t.dimension == "OPERATING_EFFECTIVENESS"
+                and t.implementation_id not in retired]
         if not mine:
             return [_because("NO_TEST", name)]
         out = []
-        for place in sorted({t.implementation_id or "" for t in mine}):
+        everywhere = any(t.implementation_id is None for t in mine)
+        in_use = {i.id for i in self.places if i.id in names and i.state == "IMPLEMENTED"}
+        tested = {t.implementation_id for t in mine if t.implementation_id}
+        for place in sorted(in_use - tested if not everywhere else (), key=lambda p: names[p]):
+            out.append(_because("NO_TEST_THERE", f"{name}, {names[place]}"))
+        whole = name
+        for place in sorted(tested, key=lambda p: names.get(p, "")) or [""]:
+            name = f"{whole}, {names[place]}" if len(names) > 1 and place in names else whole
             here = [t for t in mine if t.implementation_id in (None, place or None)]
             newest = max(t.performed_on for t in here)
             results = {t.result for t in here if t.performed_on == newest}
@@ -237,10 +261,20 @@ class Recorded:
         mine = [r for r in self.reports if control_id in (r.control_ids or [])]
         if not mine:
             return [_because("NO_REPORT", name)]
-        newest = max(r.period_end for r in mine if r.period_end)
-        if any(r.opinion in ("ADVERSE", "DISCLAIMER") for r in mine if r.period_end == newest):
-            return [_because("REPORT_ADVERSE", name, date=newest)]
-        return [_because("REPORT_OLD", name, date=newest)] if self.age(newest) > days else []
+        out = []
+        by_whom: Dict[str, List[AssuranceReport]] = {}       # one supplier's report does not hide another's
+        for r in mine:
+            about = r.subject or {}
+            by_whom.setdefault(str(about.get("id") or about.get("label") or ""), []).append(r)
+        for reports in by_whom.values():
+            newest = max(r.period_end for r in reports if r.period_end)
+            label = (reports[0].subject or {}).get("label") if len(by_whom) > 1 else None
+            what = f"{name}, {label}" if label else name
+            if any(r.opinion in ("ADVERSE", "DISCLAIMER") for r in reports if r.period_end == newest):
+                out.append(_because("REPORT_ADVERSE", what, date=newest))
+            elif self.age(newest) > days:
+                out.append(_because("REPORT_OLD", what, date=newest))
+        return out
 
     def _objective(self, days: int, o: Dict[str, Any]) -> List[Dict[str, Any]]:
         name, last = o["objective"]["label"], o["last_measurement"]

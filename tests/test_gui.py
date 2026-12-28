@@ -806,3 +806,19 @@ def test_a_rule_about_vulnerabilities_in_the_form(window, am, control, said):  #
     tick(form.controls, control.id)
     r = fill(form, key="R-1", title="Patched", kind="VULNERABILITIES_OPEN", days="14", fresh="31", owner="Ida")
     assert "no scan is about it" in shown(window, RULES, r.id) and said == []
+
+
+def test_what_a_complete_scan_lacked_is_confirmed(window, am, control, said):  # noqa: F811
+    for host in ("srv-1", "srv-2"):
+        file = read_scan.read(f"Host;Plugin ID;Name;Risk\n{host};1;Old TLS;High\n".encode(), "scan.csv")
+        made = am.store_scan(file, "Nessus", dt.date.today(), complete=True, control_ids=[control.id])
+    window.refresh()
+    text = shown(window, SCANS, made["source_id"])
+    page = window.pages[SCANS]
+    assert "srv-1. Are they gone" in text and page.buttons[1].isEnabled()
+    form = dialogs.ScanConfirmForm(page, am, page.shown["status"])
+    form.reason.setText("srv-1 was taken down")
+    form.save()
+    window.refresh()
+    assert "Are they gone" not in shown(window, SCANS, made["source_id"]) and not page.buttons[1].isEnabled()
+    assert said == []

@@ -340,6 +340,8 @@ class ControlsPage(ListPage):
         for name, x in status["dimensions"].items():
             out += [heading(tr(DIMENSION[name])), noted(tr(CONCLUSION[x["conclusion"]]), "#111827")]
             out += [noted(w[:1].upper() + w[1:], WARN) for w in self.warnings(x)]
+            if x.get("not_assessed_in"):
+                out.append(noted(tr("Not assessed in: {places}", places=", ".join(x["not_assessed_in"])), WARN))
             a = next((a for a in d["assessments"] if a.id == x.get("assessment_id")), None)
             if a is not None:
                 rests = [tests[i] for i in a.test_ids or [] if i in tests]
@@ -1217,7 +1219,8 @@ class ScansPage(ListPage):
              tr("Oldest open")],
             tr("Search the name and the controls"), [self.state],
             (tr("New scan"), lambda: self.scan(None)),
-            [(tr("Next scan…"), lambda: self.scan(self.chosen())), (tr("Edit…"), self.edit)])
+            [(tr("Next scan…"), lambda: self.scan(self.chosen())), (tr("Confirm what is gone…"), self.confirm),
+             (tr("Edit…"), self.edit)])
         self.shown: Dict[str, Any] = {}
         self.controls: Dict[str, str] = {}
 
@@ -1236,7 +1239,8 @@ class ScansPage(ListPage):
 
     def cells(self, row: Any) -> List[Tuple[Any, str]]:
         name = row["name"] if row["state"] == "ACTIVE" else f"{row['name']} ({tr('retired')})"
-        return [(row["newest"] or "", ""), (name, ""),
+        doubt = f" · {tr('look again')}" if row["doubts"] else ""
+        return [(f"{row['newest'] or ''}{doubt}", "warn" if doubt else ""), (name, ""),
                 *((n, COLOUR.get(severity, "") if n else "") for severity, n in row["open"].items()),
                 (row["oldest"] or "", "")]
 
@@ -1245,7 +1249,7 @@ class ScansPage(ListPage):
         x, total = d["status"], sum(row["open"].values())
         out = [title_of(row["name"]), listing([
             (tr("Newest scan"), x["newest"]), (tr("Newest complete scan"), x["newest_complete"] or tr("none")),
-            (tr("Notes"), x["notes"])]),
+            (tr("Notes"), x["notes"])]), *(noted(t, WARN) for t in dialogs.scan_doubts(x["doubts"])),
             heading(tr("What it is about")), *(wording(self.controls.get(c, c)) for c in x["control_ids"]),
             heading(tr("Open vulnerabilities"))]
         if total > len(d["vulnerabilities"]):
@@ -1268,6 +1272,10 @@ class ScansPage(ListPage):
         x = self.chosen()
         if x is not None and self.buttons[0].isEnabled():
             self.buttons[0].setEnabled(x["state"] == "ACTIVE")
+            self.buttons[1].setEnabled(bool(x["doubts"]))
+
+    def confirm(self) -> None:
+        self.ask(dialogs.ScanConfirmForm(self, self.am, self.shown["status"]))
 
     def scan(self, source: Optional[Dict[str, Any]]) -> None:
         made = self.ask(dialogs.ScanForm(self, self.am, source))

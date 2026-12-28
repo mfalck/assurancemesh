@@ -821,6 +821,33 @@ def scan_note(note: Dict[str, Any]) -> str:
     return tr(scans.NOTES[note["code"]], **{k: v for k, v in note.items() if k not in ("code", "text")})
 
 
+def scan_doubts(doubts: Optional[Dict[str, Any]]) -> List[str]:
+    """What waits for someone to confirm it, in words."""
+    hosts, empty = (doubts or {}).get("hosts") or {}, (doubts or {}).get("empty")
+    out = []
+    if hosts:
+        out.append(tr("Not in a complete scan, {day}: {hosts}. Are they gone, or were they not scanned? No rule about "
+                      "vulnerabilities is met until they are seen again or someone confirms it.",
+                      day=min(hosts.values()), hosts=", ".join(sorted(hosts)[:20])
+                      + (f" (+{len(hosts) - 20})" if len(hosts) > 20 else "")))
+    if empty:
+        out.append(tr("The complete scan of {day} had nothing in it. No rule about vulnerabilities is met until a scan "
+                      "has something in it or someone confirms that it is right.", day=empty))
+    return out
+
+
+class ScanConfirmForm(Form):
+    """Someone has looked into what a complete scan did not have."""
+
+    def __init__(self, parent: Optional[QWidget], am: AssuranceMesh, status: Dict[str, Any]):
+        super().__init__(parent, tr("Confirm what is gone"), " ".join(scan_doubts(status["doubts"])))
+        self.am, self.status = am, status
+        self.reason = self.line(tr("How you know"), None, tr("e.g. that the servers were taken down"))
+
+    def save(self) -> Any:
+        return self.am.confirm_scan(self.status["id"], words_of(self.reason) or "")
+
+
 class ScanSourceForm(Form):
     """What is recorded about a scan that is made again and again."""
 
