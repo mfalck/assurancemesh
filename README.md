@@ -25,6 +25,14 @@ them together: [CoreMesh's guide](https://github.com/mfalck/coremesh/blob/main/d
   apart, each `NOT_ASSESSED` until a person concludes. A documented control is not thereby implemented,
   and an implemented one not thereby effective. Operating effectiveness can only be concluded on tests
   or evidence, and after the implementation.
+- **What a conclusion rests on is said.** That a control works cannot rest on a test that was not performed, was of its
+  design or its implementation, or was made in another place. What else may not carry it is shown beside the conclusion and
+  under *Needs attention* (`weak_basis`): a failed test, evidence that is not reviewed, not sufficient, expired or not
+  linked to the control, no period, or a period that is not covered. The conclusion stays the assessor's.
+- **What makes it look better needs a reason:** how often a control runs or whether it is in use, a finding made less
+  severe, found later or given another deadline. The change and the reason are shown.
+- **When it was recorded is shown** where a test, a conclusion or a decision has an earlier day. Who recorded what, when
+  and why: `audit-log`, and over the API `/audit-log`.
 - **A test result is not a conclusion.** A failed test leaves the assessment as it was; the status shows
   it beside the assessment (`failed_tests_since`), also when the test was performed before the conclusion but recorded after it, so the reader sees that the conclusion may no longer
   hold.
@@ -226,7 +234,7 @@ is, who is responsible, and which control objectives and controls it concerns.
 - **It changes no conclusion:** a control that does not work does not work better because the exception is approved. The
   exception is shown on the control.
 - Versions, exceptions and decisions stay as they were. What was decided before it was recorded gets the day it was decided;
-  the audit log has the day it was recorded.
+  the day it was recorded is shown beside it, and more than a month back the comment says why.
 
 Over the API: `/api/v1/policies`, with `/versions`, `/decisions` and `/exceptions` under one, and `/api/v1/exceptions`, with
 `/decisions` under one. `py -m assurancemesh.cli policy list`, `policy status POL-01` and `policy exceptions` show them.
@@ -239,9 +247,9 @@ A rule is something that must hold all the time, and that the program can work o
 |---|---|---|
 | Findings not open for too long | no finding of that severity or worse on the controls is older than the limit | nothing shows that anyone looked lately, or a finding that is too old names no control |
 | Vulnerabilities not open for too long | no vulnerability of that severity or worse in the [scans](#vulnerability-scans) about the controls is older than the limit | a control has no scan, a scan is not complete or is too old, a host has vanished from it, or nothing says how old a vulnerability is |
-| New enough proof that it ran | each control has evidence, or a test of whether it works, for a time within the limit | |
+| New enough proof that it ran | each control has evidence, or a test of whether it works, for a time within the limit, in each place it is in | |
 | New enough test that did not fail | the newest test of each control, in each place it is in, did not fail and is within the limit | there is no test, also in one of the places, or it is too old |
-| New enough assurance report | each control is covered by a report that was reviewed, whose period ended within the limit, and whose opinion is not adverse or disclaimed | |
+| New enough assurance report | each control is covered by a report that was reviewed, whose period ended within the limit, and whose opinion is not adverse or disclaimed. Each supplier it is in place at needs its own, unless a report names no supplier | |
 | The measurement reaches the target | the newest measurement of a control objective reaches its target and is within the limit | there is none, it is too old, or it was made against an earlier target |
 
 - **Never met for lack of data.** An empty list of findings says nothing until something shows that someone looked: evidence

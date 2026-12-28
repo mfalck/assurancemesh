@@ -29,9 +29,9 @@ Several implementations of one control are counted one by one, as each can have 
 """
 
 import datetime as dt
-from typing import Any, Dict, Iterable, Iterator, List, Optional, Tuple
+from typing import Any, Dict, Iterable, Iterator, List, Optional, Sequence, Tuple
 
-from .models import Control, ControlTest, Evidence, Implementation
+from .models import Assessment, Control, ControlTest, Evidence, Implementation
 
 Span = Tuple[dt.date, dt.date]                   # the first and the last day, both included
 MONTHS = {"DAILY": 1, "WEEKLY": 1, "MONTHLY": 1, "QUARTERLY": 3, "HALF_YEARLY": 6, "YEARLY": 12}     # in one period
@@ -84,20 +84,60 @@ def missing(control: Control, implementations: Iterable[Implementation], tests: 
     documents = _spans(e for e in evidence if control.id in (e.control_ids or []) and e.state != "INSUFFICIENT")
     ran = [t for t in tests if t.control_id == control.id and t.dimension == "OPERATING_EFFECTIVENESS"
            and t.result != "NOT_PERFORMED"]
-    out = []
+    out: List[Dict[str, Any]] = []
     for i in sorted(counted(implementations), key=lambda i: (i.scope, i.id)):
         since = i.implemented_on
         assert since is not None                 # counted() leaves the others out
         proof = documents + _spans(t for t in ran if t.implementation_id in (None, i.id))
-        for name, (first, last) in finished(control.frequency, since, on):
-            days = (max(first, since), last)
-            touching = [p for p in proof if p[1] >= days[0] and p[0] <= last]
-            if MONTHS[control.frequency] > 1 and any(first <= p[0] and p[1] <= last for p in touching):
-                continue
-            lacks = uncovered(days, touching)
-            if lacks:
-                out.append({"implementation_id": i.id, "scope": i.scope, "period": name, "start": days[0], "end": last,
-                            "partly": bool(touching), "lacks": [{"start": a, "end": b} for a, b in lacks]})
+        out += [{"implementation_id": i.id, "scope": i.scope, **x}
+                for x in lacking(control.frequency, since, on, proof)]
+    return out
+
+
+def lacking(frequency: str, since: dt.date, on: dt.date, proof: Iterable[Span]) -> List[Dict[str, Any]]:
+    """The periods that ended before `on` and that the proof does not cover, or covers in part."""
+    out, proof = [], list(proof)
+    for name, (first, last) in finished(frequency, since, on):
+        days = (max(first, since), last)
+        touching = [p for p in proof if p[1] >= days[0] and p[0] <= last]
+        if MONTHS[frequency] > 1 and any(first <= p[0] and p[1] <= last for p in touching):
+            continue
+        lacks = uncovered(days, touching)
+        if lacks:
+            out.append({"period": name, "start": days[0], "end": last, "partly": bool(touching),
+                        "lacks": [{"start": a, "end": b} for a, b in lacks]})
+    return out
+
+
+def weak_basis(control: Control, a: Assessment, tests: Dict[str, ControlTest],
+               evidence: Dict[str, Evidence]) -> List[str]:
+    """Why what a conclusion rests on may not carry it. Only for one that the control works, or works in part: it is
+    said, and the conclusion stays the assessor's."""
+    if a.dimension != "OPERATING_EFFECTIVENESS" or a.conclusion not in ("EFFECTIVE", "PARTIALLY_EFFECTIVE"):
+        return []
+    rests = [tests[i] for i in a.test_ids or [] if i in tests]
+    papers = [evidence[i] for i in a.evidence_ids or [] if i in evidence]
+    spans = _spans([*rests, *papers])
+    out = []
+    if a.conclusion == "EFFECTIVE" and any(t.result == "FAILED" for t in rests):
+        out.append("FAILED_TEST")
+    if any(e.state == "INSUFFICIENT" for e in papers):
+        out.append("EVIDENCE_INSUFFICIENT")
+    if any(e.state == "REGISTERED" for e in papers):
+        out.append("EVIDENCE_NOT_REVIEWED")
+    if any(e.expires and e.expires < a.assessed_on for e in papers):
+        out.append("EVIDENCE_EXPIRED")
+    if any(control.id not in (e.control_ids or []) for e in papers):
+        out.append("EVIDENCE_NOT_LINKED")
+    if not spans:
+        out.append("NO_PERIOD")
+    elif a.period_start and a.period_end:
+        if control.frequency in MONTHS:
+            lacks: Sequence[Any] = lacking(control.frequency or "", a.period_start, a.period_end + DAY, spans)
+        else:
+            lacks = [x for x in uncovered((a.period_start, a.period_end), spans) if x[0] <= x[1]]
+        if lacks:
+            out.append("PERIOD_NOT_COVERED")
     return out
 
 

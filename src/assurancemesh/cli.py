@@ -7,6 +7,7 @@ ContractMesh, RiskMesh and more than one person.
 """
 
 import argparse
+import datetime as dt
 import getpass
 import io
 import json
@@ -160,6 +161,13 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("overview").add_argument("--days", type=int, default=30)
     sub.add_parser("export").add_argument("--out")
     sub.add_parser("verify-audit")
+    al = sub.add_parser("audit-log", help="who recorded what, when and why, newest last")
+    al.add_argument("--type", metavar="TYPE", help="only one kind of record, e.g. Assessment, ControlTest or Finding")
+    al.add_argument("--id", help="only one record")
+    al.add_argument("--actor", help="only what this person or token did")
+    al.add_argument("--since", metavar="DATE")
+    al.add_argument("--until", metavar="DATE", help="up to, but not on, this day")
+    al.add_argument("--json", action="store_true", help="with every change")
     sub.add_parser("backup", help="a checked copy of the database (SQLite)").add_argument("file")
     rs = sub.add_parser("restore", help="put a backup in place of the database; revokes the API tokens")
     rs.add_argument("file")
@@ -439,6 +447,20 @@ def _run(args: argparse.Namespace) -> int:
         return 0
     if args.command == "restore":
         _print(am.restore(args.file, args.replace))
+        return 0
+    if args.command == "audit-log":
+        for day in (args.since, args.until):
+            if day:
+                dt.date.fromisoformat(day)
+        found = am.audit_log(entity_type=args.type, entity_id=args.id, actor=args.actor, since=args.since,
+                             until=args.until)
+        if args.json:
+            _print(found)
+            return 0
+        for entry in found:
+            print(f"{str(entry['timestamp'])[:16]}  {entry['actor'] or '-'}  {entry['action']} {entry['entity_type']} "
+                  f"{entry['entity_id'] or ''}  {', '.join(entry['changes'])}"
+                  f"{'  why: ' + entry['reason'] if entry.get('reason') else ''}")
         return 0
     if args.command == "verify-audit":
         result = am.verify_audit()

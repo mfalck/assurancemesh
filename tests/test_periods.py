@@ -111,7 +111,7 @@ def test_a_retired_control_or_one_not_in_place_has_no_periods(am, make):  # noqa
     assert lacking(am) == []
     am.update_implementation(i.id, state="IMPLEMENTED")
     assert len(lacking(am)) == 3
-    am.update_control(c.id, state="RETIRED")
+    am.update_control(c.id, "Not needed", state="RETIRED")
     assert lacking(am) == [] and am.overview()["missing_periods"] == []
 
 

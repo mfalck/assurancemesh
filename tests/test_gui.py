@@ -168,7 +168,7 @@ def test_what_the_user_wrote_is_not_translated(window, am):  # noqa: F811
 def test_controls_are_searched_filtered_and_sorted(window, am, control):  # noqa: F811
     for key in ("C-10", "C-2"):
         am.create_control(key, "Logs", "Logs are kept.")
-    am.update_control("C-10", state="RETIRED")
+    am.update_control("C-10", "Not needed", state="RETIRED")
     window.refresh()
     page = window.pages[CONTROLS]
     assert cells(page.table, 0) == ["C-2", "CTL-BACKUP-01"] and page.count.text() == "Showing 2 of 3"

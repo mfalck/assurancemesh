@@ -80,7 +80,7 @@ def _period(start: Any, end: Any, done: dt.date) -> List[Optional[dt.date]]:
     if first and last and last < first:
         raise ValidationError("The period ends before it starts.")
     if any(d is not None and d > done for d in (first, last)):
-        raise ValidationError("The period goes beyond the day it was tested or measured.")
+        raise ValidationError("The period goes beyond the day it was tested, measured or concluded.")
     return [first, last]
 
 
@@ -180,11 +180,22 @@ class AssuranceMesh(Policies, Rules, Scans):
         return c
 
     def update_control(self, control: str, reason: Optional[str] = None, **fields: Any) -> Control:
+        """How often it runs, once said, and whether it is in use are only changed with a reason: they decide which
+        periods lack proof. See control_changes."""
+        reason = (reason or self.caller.reason or "").strip() or None
         with self.write(reason) as s:
             c = self._control(s, control)
+            before = (c.frequency, c.state)
             self._apply(c, fields, self.CONTROL_FIELDS)
             self._check_control(c)
+            if not reason and (c.state != before[1] or (before[0] and c.frequency != before[0])):
+                raise ValidationError("Say why how often it runs, or whether it is in use, is changed.")
             return c
+
+    def control_changes(self, control: str) -> List[Dict[str, Any]]:
+        """Each change of how often the control runs and whether it is in use, oldest first, from the audit log."""
+        with self.read() as s:
+            return self._changes(s, "Control", self._control(s, control).id, ("frequency", "state"))
 
     def _check_control(self, c: Control) -> None:
         if not c.key or not c.title:
@@ -249,6 +260,7 @@ class AssuranceMesh(Policies, Rules, Scans):
             evidence = [e for e in s.scalars(select(Evidence).order_by(Evidence.title))
                         if c.id in (e.control_ids or [])]
             return {"control": c, "versions": rows(ControlVersion), "implementations": implementations,
+                    "control_changes": self._changes(s, "Control", c.id, ("frequency", "state")),
                     "implementation_changes": {i.id: self._implementation_changes(s, i.id) for i in implementations},
                     "objectives": [o for o in s.scalars(select(Objective).order_by(Objective.key))
                                    if c.id in (o.control_ids or [])],
@@ -257,7 +269,7 @@ class AssuranceMesh(Policies, Rules, Scans):
                                  if c.id in (p.control_ids or [])],
                     "exceptions": self.exceptions(control=c.id, on=on),
                     "reports": [r for r in s.scalars(select(AssuranceReport)) if c.id in (r.control_ids or [])],
-                    "missing_periods": periods.missing(c, implementations, tests, evidence, on),
+                    "missing_periods": periods.missing(c, implementations, tests, evidence, on), "evidence": evidence,
                     "evidence_expiring": _expiring(evidence, on, within_days)}
 
     # -- implementations ------------------------------------------------------------------------------------
@@ -294,9 +306,13 @@ class AssuranceMesh(Policies, Rules, Scans):
             return self._implementation_changes(s, implementation_id)
 
     def _implementation_changes(self, s: Session, implementation_id: str) -> List[Dict[str, Any]]:
+        return self._changes(s, "Implementation", implementation_id, self.IMPLEMENTATION_FIELDS)
+
+    @staticmethod
+    def _changes(s: Session, kind: str, entity_id: str, fields: Sequence[str]) -> List[Dict[str, Any]]:
         out = []
-        for e in audit_sql.entries(s, models.AUDIT_LOG, entity_type="Implementation", entity_id=implementation_id):
-            changes = {k: v for k, v in e["changes"].items() if k in self.IMPLEMENTATION_FIELDS}
+        for e in audit_sql.entries(s, models.AUDIT_LOG, entity_type=kind, entity_id=entity_id):
+            changes = {k: v for k, v in e["changes"].items() if k in fields}
             if e["action"] == "UPDATE" and changes:
                 out.append({"changes": changes, "reason": e["reason"], "by": e["actor"], "on": e["timestamp"][:10]})
         return out
@@ -351,7 +367,8 @@ class AssuranceMesh(Policies, Rules, Scans):
                period_start: Any = None, period_end: Any = None, assessed_on: Any = None,
                review_by: Any = None) -> Assessment:
         """A conclusion on one dimension. Operating effectiveness needs the tests or evidence it rests on, and
-        cannot be concluded for a control whose implementation has not been concluded."""
+        cannot be concluded for a control whose implementation has not been concluded. A basis that may not carry it,
+        such as evidence nobody has reviewed, is not refused: the status says so (`weak_basis`)."""
         with self.write() as s:
             c = self._control(s, control)
             one_of(dimension, models.DIMENSIONS, "The dimension")
@@ -361,11 +378,21 @@ class AssuranceMesh(Policies, Rules, Scans):
                 raise ValidationError("An assessment needs its rationale and who made it.")
             if implementation_id and self.get(s, Implementation, implementation_id).control_id != c.id:
                 raise ValidationError("The implementation is of another control.")
-            for t in test_ids:
-                if self.get(s, ControlTest, t).control_id != c.id:
+            works = dimension == "OPERATING_EFFECTIVENESS" and conclusion in ("EFFECTIVE", "PARTIALLY_EFFECTIVE")
+            for t in (self.get(s, ControlTest, i) for i in test_ids):
+                if t.control_id != c.id:
                     raise ValidationError("A test is of another control.")
+                if works and t.result == "NOT_PERFORMED":
+                    raise ValidationError("A test that was not performed does not show that the control works.")
+                if works and t.dimension != dimension:
+                    raise ValidationError("A test of the design or the implementation does not show that the control "
+                                          "works.")
+                if works and implementation_id and t.implementation_id not in (None, implementation_id):
+                    raise ValidationError("A test in another place does not show that the control works here.")
             evidence = self._evidence(s, evidence_ids)
-            if dimension == "OPERATING_EFFECTIVENESS" and conclusion in ("EFFECTIVE", "PARTIALLY_EFFECTIVE"):
+            day = happened(assessed_on, "assessed_on", "when it was concluded") or today()
+            start, end = _period(period_start, period_end, day)
+            if works:
                 if not (test_ids or evidence):
                     raise ValidationError("Operating effectiveness rests on tests or evidence over a period: "
                                           "name them.")
@@ -378,8 +405,7 @@ class AssuranceMesh(Policies, Rules, Scans):
                 control_id=c.id, implementation_id=implementation_id, control_version_id=v.id, dimension=dimension,
                 conclusion=conclusion, rationale=rationale.strip(), statement=statement, limitations=limitations,
                 test_ids=list(test_ids), evidence_ids=evidence, assessed_by=assessed_by.strip(),
-                assessed_on=happened(assessed_on, "assessed_on", "when it was concluded") or today(),
-                period_start=date_of(period_start, "period_start"), period_end=date_of(period_end, "period_end"),
+                assessed_on=day, period_start=start, period_end=end,
                 review_by=date_of(review_by, "review_by")))
 
     @staticmethod
@@ -406,6 +432,8 @@ class AssuranceMesh(Policies, Rules, Scans):
             implementations = list(s.scalars(select(Implementation).where(Implementation.control_id == c.id)
                                              .order_by(Implementation.scope)))
             performed_on = {t.id: t.performed_on for t in tests}
+            of_test = {t.id: t for t in tests}
+            papers = {e.id: e for e in s.scalars(select(Evidence))}
 
             def first_test(a: Assessment) -> Optional[dt.date]:
                 return min((performed_on[t] for t in a.test_ids or [] if t in performed_on), default=None)
@@ -424,6 +452,7 @@ class AssuranceMesh(Policies, Rules, Scans):
                                "implementation_id": a.implementation_id,
                                "on_current_version": a.control_version_id == version.id,
                                "overdue_review": bool(a.review_by and a.review_by < on),
+                               "recorded_on": _day(a), "weak_basis": periods.weak_basis(c, a, of_test, papers),
                                "failed_tests_since": sum(1 for t in later if t.result == "FAILED")}
                 return dims
             used = [i for i in implementations if i.state != "RETIRED"]
@@ -452,7 +481,9 @@ class AssuranceMesh(Policies, Rules, Scans):
                         "implementation_id": worst.implementation_id,
                         "on_current_version": all(a.control_version_id == version.id for a in standing.values()),
                         "overdue_review": any(a.review_by and a.review_by < on for a in standing.values()),
-                        "failed_tests_since": failed,
+                        "failed_tests_since": failed, "recorded_on": _day(worst),
+                        "weak_basis": sorted({w for a in standing.values()
+                                              for w in periods.weak_basis(c, a, of_test, papers)}),
                         "not_assessed_in": [] if whole else [i.scope for i in used if i.id not in own]}
             assessments = list(s.scalars(select(Assessment).where(Assessment.control_id == c.id)
                                          .order_by(Assessment.created_at.desc(), Assessment.id.desc())))
@@ -713,18 +744,29 @@ class AssuranceMesh(Policies, Rules, Scans):
         return self._new(s, f)
 
     def update_finding(self, finding_id: str, reason: Optional[str] = None, **fields: Any) -> Finding:
-        """A deadline that was set is only moved or removed with a reason; see deadline_changes."""
+        """A deadline that was set is only moved or removed with a reason; see deadline_changes. So is a finding only
+        made less severe, or found later, with one: both make it look better. See finding_changes."""
         reason = (reason or self.caller.reason or "").strip() or None
         with self.write(reason) as s:
             f = self.get(s, Finding, finding_id)
             if f.state == "CLOSED":
                 raise ConflictError("The finding is closed; reopen it to change it.")
-            due = f.due
+            due, severity, found = f.due, f.severity, f.found_on
             self._apply(f, fields, self.FINDING_FIELDS)
             if due and f.due != due and not reason:
                 raise ValidationError("Say why the deadline is changed.")
             self._check_finding(s, f)
+            if not reason and models.SEVERITY.index(f.severity) < models.SEVERITY.index(severity):
+                raise ValidationError("Say why the finding is less severe than it was said to be.")
+            if not reason and f.found_on > found:
+                raise ValidationError("Say why the finding was found later than it was said to be.")
             return f
+
+    def finding_changes(self, finding_id: str) -> List[Dict[str, Any]]:
+        """Each change of the finding's severity and of when it was found, oldest first, from the audit log."""
+        with self.read() as s:
+            self.get(s, Finding, finding_id)
+            return self._changes(s, "Finding", finding_id, ("severity", "found_on"))
 
     def deadline_changes(self, finding_id: str) -> List[Dict[str, Any]]:
         """Each time the finding's deadline was changed, oldest first: what it was and became, why, who and when. Read
@@ -758,8 +800,12 @@ class AssuranceMesh(Policies, Rules, Scans):
             evidence = self._evidence(s, evidence_ids)
             if f.state == "CLOSED" and state != "CLOSED" and not (reason or "").strip():
                 raise ValidationError("Say why the finding is reopened.")
-            if state in ("VERIFIED", "CLOSED") and not (evidence or f.closure_evidence_ids):
+            named = {*evidence, *(f.closure_evidence_ids or [])}
+            if state in ("VERIFIED", "CLOSED") and not named:
                 raise ValidationError("Name the evidence that the finding is remedied.")
+            if state in ("VERIFIED", "CLOSED") and all(self.get(s, Evidence, e).state == "INSUFFICIENT" for e in named):
+                raise ValidationError("A review found the evidence insufficient: it does not show that the finding is "
+                                      "remedied.")
             if state == "RISK_ACCEPTED":
                 need = ("decided_by", "decided_on", "until", "justification")
                 if not (acceptance and all(str(acceptance.get(k) or "").strip() for k in need)):
@@ -1131,6 +1177,7 @@ class AssuranceMesh(Policies, Rules, Scans):
                 v["conclusion"] == "INSUFFICIENT_EVIDENCE" for v in x["dimensions"].values())],
             "failed_tests_since_assessment": [brief(x) for x in statuses
                                               if any(v.get("failed_tests_since") for v in x["dimensions"].values())],
+            "weak_basis": [brief(x) for x in statuses if any(v.get("weak_basis") for v in x["dimensions"].values())],
             "assessed_on_an_older_version": [brief(x) for x in statuses if any(
                 v.get("on_current_version") is False for v in x["dimensions"].values())],
             "reviews_overdue": [brief(x) for x in statuses
@@ -1301,6 +1348,11 @@ def _number(value: Any, what: str) -> float:
 
 def _recorded(x: Any) -> dt.datetime:
     return audit_sql.aware(x.created_at) or audit_sql.now()
+
+
+def _day(x: Any) -> dt.date:
+    """The day it was recorded here, on this computer's clock: it can say that it is from an earlier one."""
+    return _recorded(x).astimezone().date()
 
 
 def _by_control(rows: Iterable[Any]) -> Dict[str, List[Any]]:
