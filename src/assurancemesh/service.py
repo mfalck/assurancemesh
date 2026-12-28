@@ -50,6 +50,7 @@ T = TypeVar("T", bound=models.Base)
 ROLES = Roles("viewer", "editor", "admin")
 DATE_FIELDS = {"implemented_on", "period_start", "period_end", "assessed_on", "review_by", "performed_on",
                "found_on", "due", "closed_on", "issued", "expires", "reviewed_on"}
+HAPPENED = {"found_on": "when it was found", "issued": "when it was issued"}     # and so not in the future
 VOCABULARY = {"kind": None, "frequency": models.FREQUENCIES, "severity": models.SEVERITY,
               "source": None, "report_type": models.REPORT_TYPES, "opinion": models.OPINIONS}
 
@@ -63,6 +64,24 @@ TASK_FINISHED = ("APPROVED", "CANCELLED")
 
 def today() -> dt.date:
     return dt.date.today()
+
+
+def happened(value: Any, name: str, what: str) -> Optional[dt.date]:
+    """The date of something that has happened. One in the future would be the newest for years, and hide the rest."""
+    day = date_of(value, name)
+    if day is not None and day > today():
+        raise ValidationError(f"The date is in the future: {what}.")
+    return day
+
+
+def _period(start: Any, end: Any, done: dt.date) -> List[Optional[dt.date]]:
+    """The period that was tested or measured: over, at the latest, the day it was done."""
+    first, last = date_of(start, "period_start"), date_of(end, "period_end")
+    if first and last and last < first:
+        raise ValidationError("The period ends before it starts.")
+    if any(d is not None and d > done for d in (first, last)):
+        raise ValidationError("The period goes beyond the day it was tested or measured.")
+    return [first, last]
 
 
 class AssuranceMesh(Policies, Rules, Scans):
@@ -120,7 +139,7 @@ class AssuranceMesh(Policies, Rules, Scans):
             raise ValidationError(f"Unknown fields: {', '.join(sorted(unknown))}.")
         for name, value in fields.items():
             if name in DATE_FIELDS:
-                value = date_of(value, name)
+                value = happened(value, name, HAPPENED[name]) if name in HAPPENED else date_of(value, name)
             vocabulary = VOCABULARY.get(name)
             if vocabulary and value is not None:
                 one_of(value, vocabulary, name)
@@ -317,12 +336,11 @@ class AssuranceMesh(Policies, Rules, Scans):
                 raise ValidationError("The sample cannot be larger than the population.")
             if result == "PASSED" and exceptions:
                 raise ValidationError("A test with exceptions did not simply pass: PASSED_WITH_EXCEPTIONS or FAILED.")
-            start, end = date_of(period_start, "period_start"), date_of(period_end, "period_end")
-            if start and end and end < start:
-                raise ValidationError("The period ends before it starts.")
+            day = happened(performed_on, "performed_on", "when the test was performed") or today()
+            start, end = _period(period_start, period_end, day)
             return self._new(s, ControlTest(
                 control_id=c.id, implementation_id=implementation_id, dimension=dimension, method=method,
-                performed_on=date_of(performed_on, "performed_on") or today(), performed_by=performed_by.strip(),
+                performed_on=day, performed_by=performed_by.strip(),
                 period_start=start, period_end=end, population=population, sample_size=sample_size,
                 exceptions=exceptions, result=result, description=description,
                 evidence_ids=self._evidence(s, evidence_ids)))
@@ -360,7 +378,7 @@ class AssuranceMesh(Policies, Rules, Scans):
                 control_id=c.id, implementation_id=implementation_id, control_version_id=v.id, dimension=dimension,
                 conclusion=conclusion, rationale=rationale.strip(), statement=statement, limitations=limitations,
                 test_ids=list(test_ids), evidence_ids=evidence, assessed_by=assessed_by.strip(),
-                assessed_on=date_of(assessed_on, "assessed_on") or today(),
+                assessed_on=happened(assessed_on, "assessed_on", "when it was concluded") or today(),
                 period_start=date_of(period_start, "period_start"), period_end=date_of(period_end, "period_end"),
                 review_by=date_of(review_by, "review_by")))
 
@@ -387,6 +405,10 @@ class AssuranceMesh(Policies, Rules, Scans):
             findings = list(s.scalars(select(Finding).where(Finding.control_id == c.id)))
             implementations = list(s.scalars(select(Implementation).where(Implementation.control_id == c.id)
                                              .order_by(Implementation.scope)))
+            performed_on = {t.id: t.performed_on for t in tests}
+
+            def first_test(a: Assessment) -> Optional[dt.date]:
+                return min((performed_on[t] for t in a.test_ids or [] if t in performed_on), default=None)
 
             def dimensions(implementation_id: str) -> Dict[str, Dict[str, Any]]:
                 dims: Dict[str, Dict[str, Any]] = {}
@@ -395,7 +417,7 @@ class AssuranceMesh(Policies, Rules, Scans):
                     if a is None:
                         dims[d] = {"conclusion": "NOT_ASSESSED"}
                         continue
-                    later = [t for t in tests if t.dimension == d and self._after(t, a)
+                    later = [t for t in tests if t.dimension == d and self._after(t, a, first_test(a))
                              and t.implementation_id in (None, implementation_id)]
                     dims[d] = {"conclusion": a.conclusion, "assessment_id": a.id, "assessed_on": a.assessed_on,
                                "assessed_by": a.assessed_by, "statement": a.statement,
@@ -424,7 +446,7 @@ class AssuranceMesh(Policies, Rules, Scans):
                           and (t.implementation_id is None or t.implementation_id in ids)):
                     about = [own[t.implementation_id]] if t.implementation_id in own else (
                         [whole] if t.implementation_id and whole else list(standing.values()))
-                    failed += any(a is not None and self._after(t, a) for a in about)
+                    failed += any(a is not None and self._after(t, a, first_test(a)) for a in about)
                 return {"conclusion": worst.conclusion, "assessment_id": worst.id, "assessed_on": worst.assessed_on,
                         "assessed_by": worst.assessed_by, "statement": worst.statement,
                         "implementation_id": worst.implementation_id,
@@ -439,6 +461,13 @@ class AssuranceMesh(Policies, Rules, Scans):
             items = sum(t.sample_size or 0 for t in performed)
             exceptions = sum(t.exceptions or 0 for t in performed if t.sample_size)
             open_findings = [f for f in findings if f.state not in ("CLOSED", "VERIFIED")]
+
+            def severe(implementation_id: Optional[str]) -> List[Dict[str, Any]]:
+                """The open ones by name: a total can stay the same while a small one is exchanged for a critical."""
+                return [{"id": f.id, "key": f.key, "title": f.title, "severity": f.severity, "state": f.state}
+                        for f in sorted(open_findings, key=lambda f: (f.severity != "CRITICAL", f.key))
+                        if f.severity in ("CRITICAL", "HIGH")
+                        and (implementation_id is None or f.implementation_id in (None, implementation_id))]
             changed = max([c.updated_at, version.created_at, *[t.created_at for t in tests],
                            *[f.updated_at for f in findings], *[i.updated_at for i in implementations],
                            *[a.created_at for a in assessments]],
@@ -450,7 +479,8 @@ class AssuranceMesh(Policies, Rules, Scans):
                     "id": i.id, "scope": i.scope, "state": i.state, "environment": i.environment,
                     "dimensions": dimensions(i.id),
                     # a finding on the control as a whole concerns every implementation of it
-                    "open_findings": sum(1 for f in open_findings if f.implementation_id in (None, i.id))}
+                    "open_findings": sum(1 for f in open_findings if f.implementation_id in (None, i.id)),
+                    "severe_findings": severe(i.id)}
                     for i in implementations],
                 "tests": {"performed": len(performed), "failed": sum(1 for t in performed if t.result == "FAILED"),
                           "with_exceptions": sum(1 for t in performed if t.result == "PASSED_WITH_EXCEPTIONS"),
@@ -459,15 +489,21 @@ class AssuranceMesh(Policies, Rules, Scans):
                           "exception_rate": round(exceptions / items, 4) if items else None,
                           "last": max((t.performed_on for t in performed), default=None)},
                 "open_findings": {sev: sum(1 for f in open_findings if f.severity == sev) for sev in models.SEVERITY},
+                "severe_findings": severe(None),
                 "as_of": on, "changed_at": audit_sql.aware(changed)}
 
     @staticmethod
-    def _after(t: ControlTest, a: Assessment) -> bool:
-        """Whether the assessment was made without the test: performed later, or the same day and recorded later."""
-        if t.performed_on != a.assessed_on:
-            return t.performed_on > a.assessed_on
-        recorded, assessed = (audit_sql.aware(x.created_at) or x.created_at for x in (t, a))
-        return t.id not in (a.test_ids or []) and recorded >= assessed
+    def _after(t: ControlTest, a: Assessment, rests_on: Optional[dt.date]) -> bool:
+        """Whether the assessment was made without the test: performed later, or recorded later. Of the tests that were
+        only recorded later, one from before the period the assessment is about does not count, nor one from before
+        all the tests it rests on: those are newer."""
+        if t.performed_on > a.assessed_on:
+            return True
+        if t.id in (a.test_ids or []) or _recorded(t) < _recorded(a):
+            return False
+        if a.period_start:
+            return (t.period_end or t.performed_on) >= a.period_start
+        return rests_on is None or t.performed_on >= rests_on
 
     def statuses(self, changed_since: Optional[dt.datetime] = None) -> List[Dict[str, Any]]:
         out = [self.status(c.id) for c in self.controls()]
@@ -551,13 +587,12 @@ class AssuranceMesh(Policies, Rules, Scans):
             o = self._objective(s, objective)
             if not (measured_by or "").strip():
                 raise ValidationError("Say who measured it.")
-            start, end = date_of(period_start, "period_start"), date_of(period_end, "period_end")
-            if start and end and end < start:
-                raise ValidationError("The period ends before it starts.")
+            day = happened(measured_on, "measured_on", "when it was measured") or today()
+            start, end = _period(period_start, period_end, day)
             return self._new(s, Measurement(
                 objective_id=o.id, version_id=self._objective_versions(s, o.id)[-1].id,
                 value=_number(value, "The value"), period_start=start, period_end=end,
-                measured_by=measured_by.strip(), measured_on=date_of(measured_on, "measured_on") or today(),
+                measured_by=measured_by.strip(), measured_on=day,
                 note=note, evidence_ids=self._evidence(s, evidence_ids)))
 
     def assess_objective(self, objective: str, conclusion: str, rationale: str, assessed_by: str, *,
@@ -580,7 +615,7 @@ class AssuranceMesh(Policies, Rules, Scans):
                 objective_id=o.id, version_id=self._objective_versions(s, o.id)[-1].id, conclusion=conclusion,
                 rationale=rationale.strip(), limitations=limitations, measurement_ids=list(measurement_ids),
                 evidence_ids=evidence, assessed_by=assessed_by.strip(),
-                assessed_on=date_of(assessed_on, "assessed_on") or today(),
+                assessed_on=happened(assessed_on, "assessed_on", "when it was concluded") or today(),
                 review_by=date_of(review_by, "review_by")))
 
     def objectives(self, search: Optional[str] = None, framework: Optional[str] = None) -> List[Objective]:
@@ -732,7 +767,7 @@ class AssuranceMesh(Policies, Rules, Scans):
                 f.acceptance = {k: str(acceptance[k]) for k in need} | {
                     "scope": acceptance.get("scope"), "kind": acceptance.get("kind", "INTERNAL")}
                 one_of(f.acceptance["kind"], ("INTERNAL", "CUSTOMER", "REGULATORY"), "The acceptance's kind")
-                date_of(f.acceptance["decided_on"], "decided_on")
+                happened(f.acceptance["decided_on"], "decided_on", "when it was decided")
                 date_of(f.acceptance["until"], "until")
             if state in ("VERIFIED", "CLOSED"):
                 left = [t.number for t in self._tasks(s, f.id) if t.state not in TASK_FINISHED]
@@ -948,7 +983,7 @@ class AssuranceMesh(Policies, Rules, Scans):
             self._apply(r, fields, ("carve_outs", "user_entity_controls", "exceptions", "control_ids", "scope"))
             self._check_report(s, r)
             r.conclusion, r.reviewed_by = conclusion.strip(), reviewed_by.strip()
-            r.reviewed_on = date_of(reviewed_on, "reviewed_on") or today()
+            r.reviewed_on = happened(reviewed_on, "reviewed_on", "when it was reviewed") or today()
             return r
 
     def reports(self) -> List[AssuranceReport]:
@@ -984,7 +1019,7 @@ class AssuranceMesh(Policies, Rules, Scans):
             if state == "INSUFFICIENT" and not (limitations or e.limitations or "").strip():
                 raise ValidationError("Say why it is not enough (limitations).")
             e.state, e.reviewed_by = state, reviewed_by.strip()
-            e.reviewed_on = date_of(reviewed_on, "reviewed_on") or today()
+            e.reviewed_on = happened(reviewed_on, "reviewed_on", "when it was reviewed") or today()
             if limitations is not None:
                 e.limitations = limitations
             e.corrected_since_review = False
