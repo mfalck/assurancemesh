@@ -94,6 +94,8 @@
 
 ### Changed
 
+- uvicorn must be at least 0.54.0, psycopg 3.3.11 and PySide6 6.12.1. Older ones were accepted, but not tested.
+  Install again after updating (`pip install -e`).
 - The desktop program opens on *Needs attention*.
 
 - The desktop program starts in English until another language is chosen, as RiskMesh does; before, it followed the
