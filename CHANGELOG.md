@@ -4,6 +4,8 @@
 
 ### Corrected
 
+- A text in a CSV file cannot become a formula in a spreadsheet that separates with `;`, as Danish Excel does (CoreMesh
+  0.2.1).
 - A test keeps how its sample was chosen: at random or by judgement, the tolerable share, the confidence, the exceptions
   expected and the list it was picked from. The form says what the sample shows with those figures. A test with nothing
   tested cannot have passed. **Over the API too.**
