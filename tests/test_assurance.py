@@ -239,6 +239,7 @@ def test_the_status_keeps_the_fields_riskmesh_works_its_figures_out_from(am, con
     assert {k: said[k] for k in expected} == expected
     assert said["assessment_id"] and isinstance(said["weak_basis"], list)
     assert {"period_start", "period_end", "implementation_id"} <= set(said)
+    assert x["proven_until"] == "2026-02-05" and "frequency" in x
 
 
 def test_roles_are_checked_in_the_service_too(am):
