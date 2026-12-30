@@ -218,6 +218,29 @@ def test_contractmesh_and_riskmesh_read_the_status(am, control, tokens):
     assert csv[1].startswith("CTL-BACKUP-01,Backup of customer data,PREVENTIVE,Ops lead,1,NOT_ASSESSED")
 
 
+def test_the_status_keeps_the_fields_riskmesh_works_its_figures_out_from(am, control, tokens):
+    """RiskMesh lets a control's effect count only while these say that it works: a field that is renamed or left out
+    here would move its risk figures (riskmesh/services/integration.py, _concluded)."""
+    place = am.add_implementation(control.id, "Site A", state="IMPLEMENTED")
+    test = am.record_test(control.id, "REPERFORMANCE", "PASSED", "Lead", performed_on="2026-01-05", sample_size=4)
+    am.assess(control.id, "IMPLEMENTATION", "EFFECTIVE", "In place.", "Lead", assessed_on="2026-01-10")
+    am.assess(control.id, "OPERATING_EFFECTIVENESS", "EFFECTIVE", "Tested.", "Lead", test_ids=[test.id],
+              assessed_on="2026-01-10")
+    am.record_test(control.id, "REPERFORMANCE", "FAILED", "Lead", performed_on="2026-02-05", sample_size=4,
+                   exceptions=1)
+    client = TestClient(create_app(am))
+    (x,) = client.get("/api/v1/controls/status", headers={"Authorization": f"Bearer {tokens['viewer']}"}).json()
+    assert x["control"]["id"] == control.id
+    assert [(i["id"], i["scope"], i["state"]) for i in x["implementations"]] == [(place.id, "Site A", "IMPLEMENTED")]
+    assert x["dimensions"]["DESIGN"] == {"conclusion": "NOT_ASSESSED"}
+    said = x["dimensions"]["OPERATING_EFFECTIVENESS"]
+    expected = {"conclusion": "EFFECTIVE", "assessed_on": "2026-01-10", "on_current_version": True,
+                "overdue_review": False, "failed_tests_since": 1, "not_assessed_in": []}
+    assert {k: said[k] for k in expected} == expected
+    assert said["assessment_id"] and isinstance(said["weak_basis"], list)
+    assert {"period_start", "period_end", "implementation_id"} <= set(said)
+
+
 def test_roles_are_checked_in_the_service_too(am):
     am.act_as("reader", role="viewer")
     with pytest.raises(PermissionDenied):
