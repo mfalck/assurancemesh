@@ -94,6 +94,21 @@ def missing(control: Control, implementations: Iterable[Implementation], tests: 
     return out
 
 
+def proven_until(control: Control, implementations: Iterable[Implementation], tests: Iterable[ControlTest],
+                 evidence: Iterable[Evidence], on: dt.date) -> Optional[dt.date]:
+    """The last day there is proof for that the control ran, `on` at the latest. The same proof as for the periods, and
+    also a test without a period, by the day it was made. With several places it is that of the one whose proof is
+    oldest; a place without any is left out, as `missing` and `not_assessed_in` name it. None without proof."""
+    documents = [e.period_end for e in evidence if control.id in (e.control_ids or []) and e.state != "INSUFFICIENT"
+                 and e.period_end]
+    ran = [t for t in tests if t.control_id == control.id and t.dimension == "OPERATING_EFFECTIVENESS"
+           and t.result != "NOT_PERFORMED"]
+    places: List[Optional[str]] = [i.id for i in implementations if i.state != "RETIRED"] or [None]
+    last = [max(days) for p in places if (days := [d for d in documents if d] + [
+        t.period_end or t.performed_on for t in ran if p is None or t.implementation_id in (None, p)])]
+    return min(min(last), on) if last else None
+
+
 def lacking(frequency: str, since: dt.date, on: dt.date, proof: Iterable[Span]) -> List[Dict[str, Any]]:
     """The periods that ended before `on` and that the proof does not cover, or covers in part."""
     out, proof = [], list(proof)

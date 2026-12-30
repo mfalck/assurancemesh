@@ -251,3 +251,49 @@ def test_evidence_that_expires_soon_is_reported(am, make):  # noqa: F811
     assert [(x["title"], x["expires"]) for x in found] == [("Day 30", "2026-05-01"), ("Day 31", "2026-05-02"),
                                                            ("Today", "2026-04-01")]
     assert len(client.get("/api/v1/overview?within_days=31").json()["evidence_expiring"]) == 4
+
+
+# -- the last day there is proof for ---------------------------------------------------------------------------
+
+def until(am, key="C-1"):  # noqa: F811
+    found = am.status(key)["proven_until"]
+    return str(found) if found else None
+
+
+def test_the_last_proven_day_is_that_of_the_newest_proof(am, make, on):  # noqa: F811
+    c, _ = make("DAILY")
+    assert until(am) is None and am.status("C-1")["frequency"] == "DAILY"
+    late = proof(am, c, "2026-02-01", "2026-02-28")
+    proof(am, c, "2026-01-01", "2026-01-31")
+    assert until(am) == "2026-02-28"
+    checked(am, c, "2026-03-01", "2026-03-15", result="FAILED")                  # it was looked at
+    assert until(am) == "2026-03-15"
+    am.record_test(c.id, "INSPECTION", "PASSED", "Lead", performed_on="2026-03-20", dimension="DESIGN")
+    assert until(am) == "2026-03-15"                                             # of its design only
+    am.record_test(c.id, "INSPECTION", "PASSED", "Lead", performed_on="2026-03-20")
+    assert until(am) == "2026-03-20"                                             # without a period: the day it was made
+    on("2026-03-10")
+    assert until(am) == "2026-03-10"                                             # never later than today
+    assert late.period_end == D("2026-02-28")
+
+
+def test_insufficient_evidence_and_evidence_of_other_controls_prove_nothing(am, make):  # noqa: F811
+    c, _ = make("MONTHLY")
+    other, _ = make("MONTHLY", key="C-2")
+    proof(am, other, "2026-02-01", "2026-02-28")
+    e = proof(am, c, "2026-01-01", "2026-01-31")
+    am.review_evidence(e.id, "INSUFFICIENT", "Ann", limitations="Half of the days")
+    am.register_evidence("No period", "Case 2", control_ids=[c.id])
+    assert until(am) is None and until(am, "C-2") == "2026-02-28"
+
+
+def test_with_several_places_it_is_the_one_whose_proof_is_oldest(am, make):  # noqa: F811
+    c, first = make("DAILY")
+    second = am.add_implementation(c.id, "Archive", state="IMPLEMENTED", implemented_on="2026-01-01")
+    checked(am, c, "2026-03-01", "2026-03-31", implementation_id=first.id)
+    assert until(am) == "2026-03-31"                       # the other has none, which missing_periods says
+    assert {x["scope"] for x in am.control("C-1")["missing_periods"]} == {"Portal", "Archive"}
+    checked(am, c, "2026-01-01", "2026-01-31", implementation_id=second.id)
+    assert until(am) == "2026-01-31"
+    am.update_implementation(second.id, state="RETIRED", reason="Closed")
+    assert until(am) == "2026-03-31"

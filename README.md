@@ -332,7 +332,7 @@ Over the API: `GET /api/v1/tasks` (`finding`, `owner`, `within_days`), `POST /ap
 
 | Route | Gives |
 |---|---|
-| `GET /api/v1/controls/{id}/status` | the conclusion per dimension, the worst of the latest in each place, with who and when, whether it was on the current description, failed tests since, the tests performed with their exceptions, and open findings by severity |
+| `GET /api/v1/controls/{id}/status` | the conclusion per dimension, the worst of the latest in each place, with who and when, whether it was on the current description, failed tests since, the tests performed with their exceptions, open findings by severity, how often the control runs (`frequency`) and the last day there is proof for that it did (`proven_until`, in the place where it is oldest) |
 | `GET /api/v1/controls/status` | the same for every control, or with `?changed_since=` for those changed since then. ContractMesh reads this |
 | `GET /api/v1/controls`, `/controls/{id}`, `/findings`, `/reports` | the controls with their versions, implementations and tests, the findings and the assurance reports. RiskMesh reads these (`riskmesh sync`) |
 | `GET /api/v1/controls/{id}` | also `missing_periods`, the periods without proof that the control ran, and `evidence_expiring`, its evidence that expires within `?within_days=` (30) |

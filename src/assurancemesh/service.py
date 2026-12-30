@@ -545,6 +545,9 @@ class AssuranceMesh(Policies, Rules, Scans):
                 # the finished periods without proof that it ran, place by place (periods.py)
                 "missing_periods": [{k: v for k, v in x.items() if k != "lacks"}
                                     for x in periods.missing(c, implementations, tests, papers.values(), on)],
+                # how often it runs, and the last day there is proof for: whoever uses the status says what is recent
+                "frequency": c.frequency,
+                "proven_until": periods.proven_until(c, implementations, tests, papers.values(), on),
                 "as_of": on, "changed_at": audit_sql.aware(changed)}
 
     @staticmethod

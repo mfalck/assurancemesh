@@ -54,6 +54,8 @@
 
 ### Added
 
+- A control's status says how often it runs and the last day there is proof for that it did (`frequency`, `proven_until`).
+  RiskMesh asks for recent proof of a control that runs often before its effect counts.
 - How many items to test in a control: the test form says how many are needed, from the population, and what the sample
   shows of them all when it is recorded, e.g. "at most 4.9% are wrong" after 60 without exceptions. Also with
   `assurancemesh sample` and over the API (`/sample-size`, `/sample-result`), for another tolerable share or confidence.
