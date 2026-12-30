@@ -117,6 +117,7 @@
 
 ### Security
 
+- A database password is hidden in more cases when an address is shown (CoreMesh 0.2.2).
 - CoreMesh is installed by address and checksum, not by its name, which anyone could take on PyPI.
 
 ### Fixed
