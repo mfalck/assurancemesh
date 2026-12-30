@@ -11,7 +11,7 @@ license = "Apache-2.0"
 requires-python = ">=3.10"
 dependencies = [
     # by address and checksum: CoreMesh is not on PyPI, where anyone could take the name
-    "coremesh[sql,http,oidc,sso] @ https://github.com/mfalck/coremesh/releases/download/v0.2.1/coremesh-0.2.1-py3-none-any.whl#sha256=ca0b4f5130a347fb5fbca0d682ae82408c178055fee65b30e326cd02101be9a6",
+    "coremesh[sql,http,oidc,sso] @ https://github.com/mfalck/coremesh/releases/download/v0.2.2/coremesh-0.2.2-py3-none-any.whl#sha256=34ed6336b8b913be0de926f2c9ad2dd5d1b732c3958f7a15b487557f1fddb9bb",
     "sqlalchemy>=2.0.59",
     "fastapi>=0.162.5",
     "openpyxl>=3.1.5",

@@ -1,6 +1,7 @@
 """
 RiskMesh's data moved to ContractMesh and AssuranceMesh, and read back by RiskMesh's sync through their APIs,
-leaves RiskMesh as it was. Runs only where all three are installed.
+leaves RiskMesh as it was, except for what AssuranceMesh concludes about each control, which is new to it. Runs only
+where all three are installed.
 """
 
 import pytest
@@ -26,7 +27,16 @@ class Client:
         return self.c.get(path, headers=self.h)
 
 
-def test_moving_and_syncing_back_changes_nothing_in_riskmesh(tmp_path):
+NOTHING = {"created": 0, "updated": 0}
+
+
+def but_conclusions(state):
+    """The state without AssuranceMesh's conclusions on the controls and what they mean for the figures."""
+    return {key: {f: v for f, v in fields.items() if f not in ("conclusions", "assurance")}
+            for key, fields in state.items()}
+
+
+def test_moving_and_syncing_back_changes_only_the_conclusions_in_riskmesh(tmp_path):
     from contractmesh import db as cdb
     from contractmesh import import_riskmesh as cimp
     from contractmesh.api import create_app as contract_app
@@ -58,8 +68,11 @@ def test_moving_and_syncing_back_changes_nothing_in_riskmesh(tmp_path):
     before = state()
     svc.owned = owned_elsewhere("https://contractmesh.test", "https://assurancemesh.test")
     report = sync(svc, "https://contractmesh.test", "https://assurancemesh.test", clients=clients)
-    assert report == {"ContractMesh": {"created": 0, "updated": 0}, "AssuranceMesh": {"created": 0, "updated": 0}}
-    assert state() == before
+    assert report["ContractMesh"] == NOTHING and report["AssuranceMesh"]["created"] == 0
+    after = state()
+    assert {k: but_conclusions(v) for k, v in after.items()} == {k: but_conclusions(v) for k, v in before.items()}
+    report = sync(svc, "https://contractmesh.test", "https://assurancemesh.test", clients=clients)
+    assert report == {"ContractMesh": NOTHING, "AssuranceMesh": NOTHING} and state() == after
 
     control = am.controls()[0]
     am.record_test(control.key, "REPERFORMANCE", "FAILED", "Security lead", sample_size=4, exceptions=1)
@@ -98,7 +111,7 @@ def test_how_a_test_was_done_comes_back_as_it_was(tmp_path):
         moved = [t.performed_by for t in s.query(aimp.models.ControlTest)]
     assert len(moved) == len(before) and {"Test Person", aimp.RECORDED_THERE} == set(moved)
     svc.owned = owned_elsewhere(None, "https://assurancemesh.test")
-    report = sync(svc, None, "https://assurancemesh.test",
-                  clients={"AssuranceMesh": Client(assurance_app(am), am.create_token("riskmesh", "viewer"))})
-    assert report == {"AssuranceMesh": {"created": 0, "updated": 0}}
+    clients = {"AssuranceMesh": Client(assurance_app(am), am.create_token("riskmesh", "viewer"))}
+    sync(svc, None, "https://assurancemesh.test", clients=clients)
     assert state() == before
+    assert sync(svc, None, "https://assurancemesh.test", clients=clients) == {"AssuranceMesh": NOTHING}
