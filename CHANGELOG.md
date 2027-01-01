@@ -54,6 +54,8 @@
 
 ### Added
 
+- **CSV files that open in columns in a Danish Excel**, separated with `;` and with `1234,5` (CoreMesh 0.2.3): `export
+  --danish-excel` on the command line, `?danish_excel=true` in the API. Without it the files are as before.
 - A control's status says how often it runs and the last day there is proof for that it did (`frequency`, `proven_until`).
   RiskMesh asks for recent proof of a control that runs often before its effect counts.
 - How many items to test in a control: the test form says how many are needed, from the population, and what the sample
