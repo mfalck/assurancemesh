@@ -70,6 +70,8 @@ def test_a_database_in_use_is_not_overwritten(am, tmp_path):
 def test_the_command_line_backs_up_and_restores(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("ASSURANCEMESH_DB", str(tmp_path / "a.db"))
     assert cli.main(["control", "add", "C-1", "Backup", "--description", "Daily."]) == 0
+    assert cli.main(["export", "--danish-excel", "--out", str(tmp_path / "da.csv")]) == 0
+    assert "C-1;Backup;" in (tmp_path / "da.csv").read_text("utf-8-sig")
     assert cli.main(["backup", str(tmp_path / "copy.db")]) == 0
     monkeypatch.setenv("ASSURANCEMESH_DB", str(tmp_path / "new.db"))
     assert cli.main(["restore", str(tmp_path / "copy.db")]) == 0

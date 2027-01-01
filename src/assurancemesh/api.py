@@ -501,10 +501,12 @@ def create_app(am: AssuranceMesh, *, open_without_token: bool = False, allowed_h
 
     @v1.get("/export.csv")
     @needs("viewer")
-    def export_csv() -> Response:
-        text = csv_text(am.export_rows(), am.EXPORT_COLUMNS)
+    def export_csv(danish_excel: bool = False) -> Response:
+        """danish_excel: separated with ; and with 1234,5, and with a BOM, so that it opens in columns there."""
+        text = csv_text(am.export_rows(), am.EXPORT_COLUMNS, danish_excel)
         am.record_event("EXPORT", "controls", None, {"format": "csv", "rows": text.count("\n") - 1})
-        return Response(text, media_type="text/csv; charset=utf-8",
+        return Response("\ufeff" + text if danish_excel else text,
+                        media_type="text/csv; charset=utf-8",
                         headers={"Content-Disposition": 'attachment; filename="controls.csv"'})
 
     @v1.get("/audit-log")

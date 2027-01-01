@@ -216,6 +216,8 @@ def test_contractmesh_and_riskmesh_read_the_status(am, control, tokens):
     assert later.json() == []
     csv = client.get("/api/v1/export.csv", headers=h).text.splitlines()
     assert csv[1].startswith("CTL-BACKUP-01,Backup of customer data,PREVENTIVE,Ops lead,1,NOT_ASSESSED")
+    danish = client.get("/api/v1/export.csv?danish_excel=true", headers=h).text
+    assert danish.startswith("\ufeff") and danish.splitlines()[1].startswith("CTL-BACKUP-01;Backup of customer data;")
 
 
 def test_the_status_keeps_the_fields_riskmesh_works_its_figures_out_from(am, control, tokens):

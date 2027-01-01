@@ -159,7 +159,10 @@ def build_parser() -> argparse.ArgumentParser:
     ri.add_argument("--apply", action="store_true", help="write (without: only say what would happen)")
     report.add_parser("list")
     sub.add_parser("overview").add_argument("--days", type=int, default=30)
-    sub.add_parser("export").add_argument("--out")
+    export = sub.add_parser("export", help="the controls as CSV")
+    export.add_argument("--out", help="file (default: standard output)")
+    export.add_argument("--danish-excel", action="store_true",
+                        help="opens in columns in a Danish Excel: separated with ; and with 1234,5")
     sub.add_parser("verify-audit")
     al = sub.add_parser("audit-log", help="who recorded what, when and why, newest last")
     al.add_argument("--type", metavar="TYPE", help="only one kind of record, e.g. Assessment, ControlTest or Finding")
@@ -425,7 +428,7 @@ def _run(args: argparse.Namespace) -> int:
         _print(am.overview(args.days))
         return 0
     if args.command == "export":
-        text = csv_text(am.export_rows(), am.EXPORT_COLUMNS)
+        text = csv_text(am.export_rows(), am.EXPORT_COLUMNS, args.danish_excel)
         if args.out:
             with open(args.out, "w", encoding="utf-8-sig", newline="") as out:
                 out.write(text)
